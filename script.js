@@ -4203,7 +4203,7 @@ function afficherDocuments(){
 
     let html = "";
 
-    documents.forEach(d => {
+    documents.forEach((d, index) => {
 
         let boutonTelecharger;
 
@@ -4213,6 +4213,11 @@ function afficherDocuments(){
         }else{
             // Document généré par l'assistant (CV, lettre...)
             boutonTelecharger = `<button onclick="telechargerDocumentHTML('${d.nom}')">⬇️ Télécharger</button>`;
+        }
+
+        let boutonsTraduction = "";
+        if(d.contenu && d.contenu.startsWith("data:")){
+            boutonsTraduction = genererBoutonsTraductionDocument(index);
         }
 
         let apercu = "";
@@ -4243,6 +4248,7 @@ function afficherDocuments(){
         ${boutonTelecharger}
         <button onclick="supprimerDocument('${d.nom}')">🗑️ Supprimer</button>
         ${boutonsLangueCV}
+        ${boutonsTraduction}
         ${apercu}
         </div>
         `;
@@ -4507,4 +4513,451 @@ if(document.readyState === "loading"){
     document.addEventListener("DOMContentLoaded", remonterNouvellesOffresEnHaut);
 }else{
     remonterNouvellesOffresEnHaut();
+}
+
+//////////////////////////////////////////////////////
+// 🌐 TRADUCTION DES DOCUMENTS AJOUTÉS (onglet Documents)
+//
+// À coller à la FIN de script.js.
+// Formats pris en charge :
+//   - PDF avec texte (pdf.js chargé à la demande)
+//   - Word .docx (mammoth.js) — l'ancien .doc n'est pas lisible dans le navigateur
+//   - Fichier texte (.txt)
+//   - Photo / image (JPG, PNG, WEBP) via OCR Tesseract.js
+// + AFFICHAGE du contenu ("Voir le contenu") pour tous ces documents.
+// Le texte extrait passe par traduireTextes() -> Worker /api/translate.
+//////////////////////////////////////////////////////
+
+const PDFJS_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+const PDFJS_WORKER_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+const MAMMOTH_URL = "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js";
+const TESSERACT_URL = "https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js";
+
+// Dernière traduction affichée, par index de document (pour l'enregistrer)
+let traductionsDocuments = {};
+
+function echapperHTMLTraduction(texte){
+    return String(texte)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+}
+
+function chargerScriptExterne(url){
+
+    return new Promise((resolve, reject) => {
+
+        let existant = document.querySelector('script[data-src="' + url + '"]');
+
+        if(existant){
+            if(existant.dataset.charge === "1"){
+                resolve();
+            }else{
+                existant.addEventListener("load", () => resolve());
+                existant.addEventListener("error", () => reject(new Error("Chargement impossible : " + url)));
+            }
+            return;
+        }
+
+        let s = document.createElement("script");
+        s.src = url;
+        s.dataset.src = url;
+        s.onload = () => { s.dataset.charge = "1"; resolve(); };
+        s.onerror = () => reject(new Error("Chargement impossible : " + url + " (connexion ?)"));
+        document.head.appendChild(s);
+
+    });
+
+}
+
+function dataUrlEnOctets(dataUrl){
+
+    let bin = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+    let octets = new Uint8Array(bin.length);
+
+    for(let i = 0; i < bin.length; i++){
+        octets[i] = bin.charCodeAt(i);
+    }
+
+    return octets;
+
+}
+
+// Découpe un texte brut en paragraphes (coupe aussi les paragraphes trop longs)
+function texteEnParagraphes(texte){
+
+    let paragraphes = [];
+
+    texte.split(/\n\s*\n/).forEach(bloc => {
+
+        let propre = bloc.replace(/\s*\n\s*/g, " ").replace(/\s{2,}/g, " ").trim();
+
+        if(!propre) return;
+
+        if(propre.length <= 900){
+            paragraphes.push(propre);
+            return;
+        }
+
+        // Paragraphe trop long : on coupe aux fins de phrases
+        let phrases = propre.match(/[^.!?。]+[.!?。]*\s*/g) || [propre];
+        let courant = "";
+
+        phrases.forEach(ph => {
+            if((courant + ph).length > 900 && courant){
+                paragraphes.push(courant.trim());
+                courant = "";
+            }
+            courant += ph;
+        });
+
+        if(courant.trim()) paragraphes.push(courant.trim());
+
+    });
+
+    return paragraphes;
+
+}
+
+async function extrairePDF(dataUrl){
+
+    await chargerScriptExterne(PDFJS_URL);
+
+    pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+
+    let pdf = await pdfjsLib.getDocument({ data: dataUrlEnOctets(dataUrl) }).promise;
+    let paragraphes = [];
+
+    for(let numero = 1; numero <= pdf.numPages; numero++){
+
+        let page = await pdf.getPage(numero);
+        let contenu = await page.getTextContent();
+
+        // 1) regrouper les morceaux de texte en lignes (même hauteur y)
+        let lignes = [];
+        let ligne = "";
+        let yPrec = null;
+
+        contenu.items.forEach(item => {
+
+            let y = item.transform[5];
+
+            if(yPrec !== null && Math.abs(y - yPrec) > 2){
+                if(ligne.trim()) lignes.push({ texte: ligne.trim(), y: yPrec });
+                ligne = "";
+            }
+
+            ligne += item.str + " ";
+            yPrec = y;
+
+        });
+
+        if(ligne.trim()) lignes.push({ texte: ligne.trim(), y: yPrec });
+
+        if(lignes.length === 0) continue;
+
+        // 2) regrouper les lignes en paragraphes (grand écart vertical = nouveau paragraphe)
+        let ecarts = [];
+        for(let i = 1; i < lignes.length; i++){
+            ecarts.push(Math.abs(lignes[i - 1].y - lignes[i].y));
+        }
+        let ecartNormal = ecarts.length ? Math.min(...ecarts.filter(e => e > 0)) : 0;
+        if(!isFinite(ecartNormal)) ecartNormal = 0;
+
+        let bloc = lignes[0].texte;
+
+        for(let i = 1; i < lignes.length; i++){
+
+            let ecart = Math.abs(lignes[i - 1].y - lignes[i].y);
+
+            if(ecartNormal && ecart > ecartNormal * 1.6){
+                paragraphes.push(bloc);
+                bloc = lignes[i].texte;
+            }else{
+                bloc += " " + lignes[i].texte;
+            }
+
+        }
+
+        paragraphes.push(bloc);
+
+    }
+
+    return paragraphes.flatMap(p => texteEnParagraphes(p));
+
+}
+
+async function extraireImageOCR(dataUrl, zone){
+
+    await chargerScriptExterne(TESSERACT_URL);
+
+    if(zone){
+        zone.innerHTML = "<p>🔎 Lecture de l'image (OCR)... la première fois, ça télécharge les données de langue, patiente un peu.</p>";
+    }
+
+    let resultat = await Tesseract.recognize(dataUrl, "fra+eng");
+
+    return texteEnParagraphes(resultat.data.text || "");
+
+}
+
+// Détection du format par le contenu réel (pas seulement par l'extension)
+function detecterFormatDocument(d){
+
+    let virgule = d.contenu.indexOf(",");
+    let entete = d.contenu.slice(0, virgule);
+    let debut = "";
+
+    try{
+        debut = atob(d.contenu.slice(virgule + 1, virgule + 1 + 24));
+    }catch(e){}
+
+    let nom = (d.nom || "").toLowerCase();
+
+    if(debut.startsWith("%PDF")) return "pdf";
+    if(entete.includes("image/")) return "image";
+    if(debut.startsWith("PK")) return /\.docx?$/.test(nom) ? "docx" : "inconnu";
+    if(debut.charCodeAt(0) === 0xD0 && debut.charCodeAt(1) === 0xCF) return "doc";
+    if(entete.includes("text/") || /\.txt$/.test(nom)) return "txt";
+
+    return "inconnu";
+
+}
+
+const MESSAGE_DOC_ANCIEN = "Ce fichier est au vieux format Word (.doc), que le navigateur ne sait pas lire. Ouvre-le dans Word ou WPS, enregistre-le en .docx ou en PDF, puis ajoute-le à nouveau.";
+
+async function extraireTexteDocument(d, zone){
+
+    let format = detecterFormatDocument(d);
+
+    if(format === "pdf"){
+        return await extrairePDF(d.contenu);
+    }
+
+    if(format === "image"){
+        return await extraireImageOCR(d.contenu, zone);
+    }
+
+    if(format === "txt"){
+        let texte = new TextDecoder("utf-8").decode(dataUrlEnOctets(d.contenu));
+        return texteEnParagraphes(texte);
+    }
+
+    if(format === "docx"){
+        await chargerScriptExterne(MAMMOTH_URL);
+        let resultat = await mammoth.extractRawText({ arrayBuffer: dataUrlEnOctets(d.contenu).buffer });
+        return texteEnParagraphes(resultat.value || "");
+    }
+
+    if(format === "doc"){
+        throw new Error(MESSAGE_DOC_ANCIEN);
+    }
+
+    throw new Error("Format non pris en charge (PDF, Word .docx, image ou .txt).");
+
+}
+
+// Boutons de langue affichés sous chaque document envoyé par l'utilisateur
+function genererBoutonsTraductionDocument(index){
+
+    return `
+    <div class="boutons-langue">
+    ${LANGUES_DISPONIBLES.filter(l => l.code !== "fr").map(l => `
+        <button type="button" onclick="traduireDocumentAjoute(${index}, '${l.code}')">
+        🌐 ${l.libelle}
+        </button>
+    `).join("")}
+    </div>
+    <div id="traductionDoc-${index}"></div>
+    <details class="apercu-document" ontoggle="if(this.open) afficherApercuDocument(${index})">
+    <summary>👁️ Voir le contenu</summary>
+    <div class="apercu-contenu" id="apercuDoc-${index}"></div>
+    </details>
+    `;
+
+}
+
+async function traduireDocumentAjoute(index, langue){
+
+    let documents = JSON.parse(localStorage.getItem("documents")) || [];
+    let d = documents[index];
+    let zone = document.getElementById("traductionDoc-" + index);
+
+    if(!d || !zone) return;
+
+    zone.innerHTML = "<p>📖 Lecture du document...</p>";
+
+    try{
+
+        let paragraphes = await extraireTexteDocument(d, zone);
+
+        if(paragraphes.length === 0){
+            zone.innerHTML = "<p>⚠️ Aucun texte détecté. Si c'est un PDF scanné, ajoute-le plutôt en photo (JPG/PNG).</p>";
+            return;
+        }
+
+        zone.innerHTML = "<p>🌐 Traduction en cours (" + paragraphes.length + " paragraphes)...</p>";
+
+        // Envoi par lots pour ne pas surcharger le Worker
+        let traduits = [];
+        let lot = [];
+        let tailleLot = 0;
+
+        for(let i = 0; i < paragraphes.length; i++){
+
+            lot.push(paragraphes[i]);
+            tailleLot += paragraphes[i].length;
+
+            if(lot.length >= 15 || tailleLot > 3000 || i === paragraphes.length - 1){
+                let resultat = await traduireTextes(lot, langue, false);
+                traduits = traduits.concat(resultat);
+                lot = [];
+                tailleLot = 0;
+            }
+
+        }
+
+        traductionsDocuments[index] = { langue: langue, textes: traduits };
+
+        let html = traduits.map(t => "<p>" + echapperHTMLTraduction(t) + "</p>").join("");
+
+        zone.innerHTML = `
+        <details class="apercu-document" open>
+        <summary>👁️ Traduction (${langue.toUpperCase()})</summary>
+        <div class="apercu-contenu">${html}</div>
+        </details>
+        <button type="button" onclick="enregistrerTraductionDocument(${index})">💾 Enregistrer dans mes documents</button>
+        `;
+
+    }catch(erreur){
+
+        console.error("Erreur traduction document :", erreur);
+        zone.innerHTML = "<p>⚠️ " + echapperHTMLTraduction(erreur.message) + "</p>";
+
+    }
+
+}
+
+function enregistrerTraductionDocument(index){
+
+    let t = traductionsDocuments[index];
+
+    if(!t) return;
+
+    let documents = JSON.parse(localStorage.getItem("documents")) || [];
+    let source = documents[index];
+
+    if(!source) return;
+
+    let base = source.nom.replace(/\.[^.]+$/, "").replace(/['"<>]/g, "");
+    let nom = base + " - " + t.langue.toUpperCase();
+
+    // Évite les doublons de nom (supprimerDocument et telechargerDocumentHTML se basent sur le nom)
+    if(documents.some(d => d.nom === nom)){
+        nom += " (" + new Date().toLocaleTimeString().replace(/[:\s]/g, "") + ")";
+    }
+
+    documents.push({
+        nom: nom,
+        type: "Traduction",
+        contenu: t.textes.map(x => "<p>" + echapperHTMLTraduction(x) + "</p>").join(""),
+        date: new Date().toLocaleString()
+    });
+
+    localStorage.setItem("documents", JSON.stringify(documents));
+
+    afficherDocuments();
+
+    alert("✅ Traduction enregistrée dans tes documents.");
+
+}
+
+//////////////////////////////////////////////////////
+// 👁️ AFFICHAGE DU CONTENU DES DOCUMENTS AJOUTÉS
+// Rendu à l'ouverture seulement (pour rester léger).
+//////////////////////////////////////////////////////
+
+async function afficherApercuDocument(index){
+
+    let zone = document.getElementById("apercuDoc-" + index);
+
+    if(!zone || zone.dataset.rendu === "1") return;
+
+    let documents = JSON.parse(localStorage.getItem("documents")) || [];
+    let d = documents[index];
+
+    if(!d) return;
+
+    zone.dataset.rendu = "1";
+    zone.innerHTML = "<p>📖 Chargement du document...</p>";
+
+    try{
+
+        let format = detecterFormatDocument(d);
+
+        if(format === "image"){
+
+            zone.innerHTML = '<img src="' + d.contenu + '" alt="" style="max-width:100%;height:auto;">';
+
+        }else if(format === "txt"){
+
+            let texte = new TextDecoder("utf-8").decode(dataUrlEnOctets(d.contenu));
+            zone.innerHTML = '<pre style="white-space:pre-wrap;word-break:break-word;">' + echapperHTMLTraduction(texte) + '</pre>';
+
+        }else if(format === "docx"){
+
+            await chargerScriptExterne(MAMMOTH_URL);
+            let resultat = await mammoth.convertToHtml({ arrayBuffer: dataUrlEnOctets(d.contenu).buffer });
+            zone.innerHTML = '<div style="word-break:break-word;">' + (resultat.value || "<p>(document vide)</p>") + '</div>';
+
+        }else if(format === "pdf"){
+
+            await chargerScriptExterne(PDFJS_URL);
+            pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
+
+            let pdf = await pdfjsLib.getDocument({ data: dataUrlEnOctets(d.contenu) }).promise;
+            let maxPages = Math.min(pdf.numPages, 10);
+            let largeur = zone.clientWidth || 320;
+            let densite = Math.min(window.devicePixelRatio || 1, 2);
+
+            zone.innerHTML = "";
+
+            for(let n = 1; n <= maxPages; n++){
+
+                let page = await pdf.getPage(n);
+                let base = page.getViewport({ scale: 1 });
+                let vue = page.getViewport({ scale: (largeur / base.width) * densite });
+
+                let canvas = document.createElement("canvas");
+                canvas.width = vue.width;
+                canvas.height = vue.height;
+                canvas.style.cssText = "width:100%;height:auto;margin-bottom:8px;border:1px solid #ccc;";
+                zone.appendChild(canvas);
+
+                await page.render({ canvasContext: canvas.getContext("2d"), viewport: vue }).promise;
+
+            }
+
+            if(pdf.numPages > maxPages){
+                zone.insertAdjacentHTML("beforeend", "<p>… " + (pdf.numPages - maxPages) + " page(s) de plus : télécharge le document pour tout voir.</p>");
+            }
+
+        }else if(format === "doc"){
+
+            zone.innerHTML = "<p>⚠️ " + MESSAGE_DOC_ANCIEN + "</p>";
+
+        }else{
+
+            zone.innerHTML = "<p>⚠️ Aperçu impossible pour ce format. Utilise « Télécharger ».</p>";
+
+        }
+
+    }catch(erreur){
+
+        console.error("Erreur aperçu document :", erreur);
+        zone.dataset.rendu = "0";
+        zone.innerHTML = "<p>⚠️ " + echapperHTMLTraduction(erreur.message) + "</p>";
+
+    }
+
 }
