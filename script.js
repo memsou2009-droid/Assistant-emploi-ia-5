@@ -4521,7 +4521,7 @@ if(document.readyState === "loading"){
 // À coller à la FIN de script.js.
 // Formats pris en charge :
 //   - PDF avec texte (pdf.js chargé à la demande)
-//   - Word .docx (mammoth.js) — l'ancien .doc n'est pas lisible dans le navigateur
+//   - Word .docx (mammoth.js) ; ancien .doc via le Worker (/api/doc-text)
 //   - Fichier texte (.txt)
 //   - Photo / image (JPG, PNG, WEBP) via OCR Tesseract.js
 // + AFFICHAGE du contenu ("Voir le contenu") pour tous ces documents.
@@ -4726,6 +4726,45 @@ function detecterFormatDocument(d){
 
 const MESSAGE_DOC_ANCIEN = "Ce fichier est au vieux format Word (.doc), que le navigateur ne sait pas lire. Ouvre-le dans Word ou WPS, enregistre-le en .docx ou en PDF, puis ajoute-le à nouveau.";
 
+// Anciens .doc : le texte est extrait par le Worker (route /api/doc-text).
+// Le résultat est gardé en mémoire pour ne pas renvoyer le fichier à chaque fois.
+let textesDocAncien = {};
+
+async function extraireTexteDocAncien(d){
+
+    if(textesDocAncien[d.nom]) return textesDocAncien[d.nom];
+
+    let reponse;
+
+    try{
+        reponse = await fetch(URL_WORKER_API + "/api/doc-text", {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: dataUrlEnOctets(d.contenu)
+        });
+    }catch(e){
+        throw new Error("Connexion impossible : vérifie ta connexion internet puis réessaie.");
+    }
+
+    let donnees = {};
+
+    try{ donnees = await reponse.json(); }catch(e){}
+
+    if(!reponse.ok || !donnees.texte){
+        throw new Error(MESSAGE_DOC_ANCIEN);
+    }
+
+    textesDocAncien[d.nom] = donnees.texte;
+
+    return donnees.texte;
+
+}
+
+// Chaque ligne d'un .doc devient un paragraphe (titres, listes, tableaux)
+function paragraphesDocAncien(texte){
+    return texteEnParagraphes(texte.replace(/\n/g, "\n\n"));
+}
+
 async function extraireTexteDocument(d, zone){
 
     let format = detecterFormatDocument(d);
@@ -4750,7 +4789,7 @@ async function extraireTexteDocument(d, zone){
     }
 
     if(format === "doc"){
-        throw new Error(MESSAGE_DOC_ANCIEN);
+        return paragraphesDocAncien(await extraireTexteDocAncien(d));
     }
 
     throw new Error("Format non pris en charge (PDF, Word .docx, image ou .txt).");
@@ -4944,7 +4983,8 @@ async function afficherApercuDocument(index){
 
         }else if(format === "doc"){
 
-            zone.innerHTML = "<p>⚠️ " + MESSAGE_DOC_ANCIEN + "</p>";
+            let paragraphes = paragraphesDocAncien(await extraireTexteDocAncien(d));
+            zone.innerHTML = paragraphes.map(p => "<p>" + echapperHTMLTraduction(p) + "</p>").join("") || "<p>(document vide)</p>";
 
         }else{
 
