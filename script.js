@@ -1839,7 +1839,7 @@ function lireOffre(id){
     if(offre.mode !== "email" && /^https?:\/\//i.test(lien)){
 
         memoriserRetourOffre(id, true);
-        window.open(lien, "_blank", "noopener");
+        if(!window.open(lien, "_blank")){ window.location.href = lien; }
 
     } else {
 
@@ -4205,14 +4205,15 @@ function afficherDocuments(){
 
     documents.forEach((d, index) => {
 
+        let nomJS = String(d.nom).replace(/\\/g,"\\\\").replace(/'/g,"\\'").replace(/"/g,"&quot;");
         let boutonTelecharger;
 
         if(d.contenu && d.contenu.startsWith("data:")){
             // Document envoyé par l'utilisateur (fichier réel)
-            boutonTelecharger = `<a href="${d.contenu}" download="${d.nom}"><button type="button">⬇️ Télécharger</button></a>`;
+            boutonTelecharger = `<button type="button" onclick="telechargerFichierAjoute(${index})">⬇️ Télécharger</button>`;
         }else{
             // Document généré par l'assistant (CV, lettre...)
-            boutonTelecharger = `<button onclick="telechargerDocumentHTML('${d.nom}')">⬇️ Télécharger</button>`;
+            boutonTelecharger = `<button onclick="telechargerDocumentHTML('${nomJS}')">⬇️ Télécharger</button>`;
         }
 
         let boutonsTraduction = "";
@@ -4246,7 +4247,7 @@ function afficherDocuments(){
         📄 ${d.nom} (${d.type})<br>
         <small>${d.date}</small>
         ${boutonTelecharger}
-        <button onclick="supprimerDocument('${d.nom}')">🗑️ Supprimer</button>
+        <button onclick="supprimerDocument('${nomJS}')">🗑️ Supprimer</button>
         ${boutonsLangueCV}
         ${boutonsTraduction}
         ${apercu}
@@ -4443,21 +4444,13 @@ function afficherRechercheExterne(){
 
     zone.innerHTML = `
 
-    <button onclick="window.open('https://www.google.com/search?q=${requeteEncodee}&ibp=htl;jobs','_blank')">
-    🔎 Google Emplois : "${requete}"
-    </button>
+    <a class="lien-bouton" target="_blank" rel="noopener" href="https://www.google.com/search?q=${requeteEncodee}&ibp=htl;jobs">🔎 Google Emplois : "${requete}"</a>
 
-    <button onclick="window.open('https://www.facebook.com/jobs/search/?q=${requeteEncodee}','_blank')">
-    🔎 Facebook Emplois : "${requete}"
-    </button>
+    <a class="lien-bouton" target="_blank" rel="noopener" href="https://www.facebook.com/jobs/search/?q=${requeteEncodee}">🔎 Facebook Emplois : "${requete}"</a>
 
-    <button onclick="window.open('https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(metier)}&location=${encodeURIComponent(ville)}','_blank')">
-    🔎 LinkedIn : "${requete}"
-    </button>
+    <a class="lien-bouton" target="_blank" rel="noopener" href="https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(metier)}&location=${encodeURIComponent(ville)}">🔎 LinkedIn : "${requete}"</a>
 
-    <button onclick="window.open('https://www.indeed.com/jobs?q=${encodeURIComponent(metier)}&l=${encodeURIComponent(ville)}','_blank')">
-    🔎 Indeed : "${requete}"
-    </button>
+    <a class="lien-bouton" target="_blank" rel="noopener" href="https://www.indeed.com/jobs?q=${encodeURIComponent(metier)}&l=${encodeURIComponent(ville)}">🔎 Indeed : "${requete}"</a>
 
     <p><small>💡 Ces boutons ouvrent une recherche déjà pré-remplie sur chaque plateforme. L'appli ne peut pas y récupérer les offres automatiquement (Facebook et Google ne le permettent pas sans accord commercial), mais vous atterrissez directement sur les résultats.</small></p>
 
@@ -5000,4 +4993,20 @@ async function afficherApercuDocument(index){
 
     }
 
+}
+
+
+//////////////////////////////////////////////////////
+// ⬇️ TELECHARGEMENT D'UN FICHIER AJOUTE (via Blob, fiable sur Android)
+//////////////////////////////////////////////////////
+function telechargerFichierAjoute(index){
+    let d = (JSON.parse(localStorage.getItem("documents")) || [])[index];
+    if(!d || !d.contenu) return;
+    fetch(d.contenu).then(r => r.blob()).then(b => {
+        let u = URL.createObjectURL(b);
+        let a = document.createElement("a");
+        a.href = u; a.download = d.nom;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(u), 10000);
+    }).catch(() => alert("Téléchargement impossible."));
 }
