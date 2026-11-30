@@ -1,3 +1,9 @@
+// 🔎 DIAGNOSTIC TEMPORAIRE (à retirer ensuite)
+document.addEventListener("click", e => {
+    alert("Clic reçu par : " + e.target.tagName + " type=" + (e.target.type || "-") + " id=" + (e.target.id || "-"));
+}, true);
+window.addEventListener("error", e => alert("Erreur JS : " + e.message + " (ligne " + e.lineno + ")"));
+
 //////////////////////////////////////////////////////
 // 🤖 ASSISTANT EMPLOI IA V2
 //////////////////////////////////////////////////////
