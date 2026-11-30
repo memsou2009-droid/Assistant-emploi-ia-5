@@ -7,6 +7,7 @@
 //   POST /api/cv      -> génère le HTML du CV à partir du profil
 //   POST /api/letter  -> génère le HTML de la lettre de motivation
 //   POST /api/translate -> traduit un ou plusieurs textes
+//   POST /api/doc-text  -> extrait le texte d'un ancien fichier Word (.doc)
 //   POST /api/score   -> calcule le score de pertinence de chaque offre
 //                        par rapport au profil (algorithme de recommandation,
 //                        volontairement gardé côté serveur plutôt que dans
@@ -399,24 +400,6 @@ async function recupererGoAfricaOnline() {
   return [...trouvees.values()];
 }
 
-// Mémoire par source (30 min) + copie de secours si la source échoue.
-// (caches.default ne fonctionne pas sur workers.dev, d'où cette mémoire.)
-const MEMOIRE = new Map();
-const DUREE_MEMOIRE = 30 * 60 * 1000;
-
-async function avecMemoire(nom, fn) {
-  const m = MEMOIRE.get(nom);
-  if (m && Date.now() - m.t < DUREE_MEMOIRE) return m.offres;
-  try {
-    const offres = await fn();
-    MEMOIRE.set(nom, { t: Date.now(), offres });
-    return offres;
-  } catch (e) {
-    if (m) return m.offres; // ancienne copie plutôt qu'un échec
-    throw e;
-  }
-}
-
 async function gererJobs(request, ctx) {
   const cache = caches.default;
   const cacheKey = new Request(request.url, request);
@@ -432,11 +415,12 @@ async function gererJobs(request, ctx) {
     { nom: "Jobicy",         fn: recupererJobicy },
     { nom: "Himalayas",      fn: recupererHimalayas },
     { nom: "RemoteJobs.org", fn: recupererRemoteJobsOrg },
+    { nom: "The Muse",       fn: recupererTheMuse },
     { nom: "ProGigFinder",   fn: recupererProGigFinder },
     { nom: "GoAfricaOnline", fn: recupererGoAfricaOnline },
   ];
 
-  const resultats = await Promise.allSettled(sources.map((src) => avecMemoire(src.nom, src.fn)));
+  const resultats = await Promise.allSettled(sources.map((src) => src.fn()));
 
   const parSource = {};
   const diagnostic = [];
@@ -458,6 +442,7 @@ async function gererJobs(request, ctx) {
     parSource["Himalayas"],
     parSource["RemoteJobs.org"],
     parSource["Arbeitnow"],
+    parSource["The Muse"],
   ]);
 
   // Afrique / Guinée en tête de liste (offres locales prioritaires)
@@ -924,6 +909,179 @@ async function gererScore(request) {
   return jsonResponse({ resultats });
 }
 
+// --- /api/doc-text : extrait le texte d'un ancien fichier Word (.doc) ---
+// Lit le conteneur OLE (CFB) puis la "table des pièces" de Word : méthode
+// fiable, sans bibliothèque, qui ne renvoie que le vrai texte du document.
+function extraireTexteDoc(buffer) {
+  const b = new Uint8Array(buffer);
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b.length < 512 || dv.getUint32(0, true) !== 0xE011CFD0) return null;
+
+  const tailleSecteur = 1 << dv.getUint16(0x1E, true);
+  const tailleMini = 1 << dv.getUint16(0x20, true);
+  const debutSecteur = (n) => (n + 1) * tailleSecteur;
+
+  // Table d'allocation (FAT)
+  const difat = [];
+  for (let i = 0; i < 109; i++) {
+    const s = dv.getInt32(0x4C + i * 4, true);
+    if (s >= 0) difat.push(s);
+  }
+  let sDifat = dv.getInt32(0x44, true);
+  let garde = 0;
+  while (sDifat >= 0 && garde++ < 1000) {
+    const o = debutSecteur(sDifat);
+    if (o + tailleSecteur > b.length) break;
+    for (let i = 0; i < tailleSecteur / 4 - 1; i++) {
+      const s = dv.getInt32(o + i * 4, true);
+      if (s >= 0) difat.push(s);
+    }
+    sDifat = dv.getInt32(o + tailleSecteur - 4, true);
+  }
+  const fat = [];
+  for (const s of difat) {
+    const o = debutSecteur(s);
+    if (o + tailleSecteur > b.length) continue;
+    for (let i = 0; i < tailleSecteur / 4; i++) fat.push(dv.getInt32(o + i * 4, true));
+  }
+
+  const chaine = (debut) => {
+    const liste = [];
+    let s = debut, n = 0;
+    while (s >= 0 && s < fat.length && n++ < 200000) { liste.push(s); s = fat[s]; }
+    return liste;
+  };
+  const lireGrand = (debut, taille) => {
+    taille = Math.min(taille, b.length);
+    const sortie = new Uint8Array(taille);
+    let pos = 0;
+    for (const s of chaine(debut)) {
+      const o = debutSecteur(s);
+      if (o >= b.length) break;
+      const part = b.subarray(o, Math.min(o + tailleSecteur, b.length, o + taille - pos));
+      sortie.set(part, pos);
+      pos += part.length;
+      if (pos >= taille) break;
+    }
+    return sortie;
+  };
+
+  // Répertoire
+  const debutRep = dv.getInt32(0x30, true);
+  const repertoire = lireGrand(debutRep, Math.min(chaine(debutRep).length * tailleSecteur, b.length));
+  const rdv = new DataView(repertoire.buffer, repertoire.byteOffset, repertoire.byteLength);
+  const entrees = {};
+  let racine = null;
+  for (let o = 0; o + 128 <= repertoire.length; o += 128) {
+    const lg = rdv.getUint16(o + 0x40, true);
+    if (lg < 2) continue;
+    let nom = "";
+    for (let i = 0; i < (lg - 2) / 2; i++) nom += String.fromCharCode(rdv.getUint16(o + i * 2, true));
+    const type = repertoire[o + 0x42];
+    const e = { debut: rdv.getInt32(o + 0x74, true), taille: rdv.getUint32(o + 0x78, true) };
+    if (type === 5) racine = e;
+    else if (type === 2) entrees[nom] = e;
+  }
+
+  // Mini-flux (petits flux < 4096 octets)
+  let miniFlux = null, miniFat = null;
+  const lireFlux = (e) => {
+    if (!e) return null;
+    if (e.taille >= 4096) return lireGrand(e.debut, e.taille);
+    if (!miniFlux) {
+      miniFlux = racine ? lireGrand(racine.debut, racine.taille) : new Uint8Array(0);
+      const nbMini = dv.getUint32(0x40, true);
+      const brut = lireGrand(dv.getInt32(0x3C, true), nbMini * tailleSecteur);
+      const mdv = new DataView(brut.buffer, brut.byteOffset, brut.byteLength);
+      miniFat = [];
+      for (let i = 0; i < brut.length / 4; i++) miniFat.push(mdv.getInt32(i * 4, true));
+    }
+    if (e.taille > b.length) return null;
+    const sortie = new Uint8Array(e.taille);
+    let s = e.debut, pos = 0, n = 0;
+    while (s >= 0 && s < miniFat.length && pos < e.taille && n++ < 100000) {
+      const o = s * tailleMini;
+      const part = miniFlux.subarray(o, Math.min(o + tailleMini, o + e.taille - pos));
+      sortie.set(part, pos);
+      pos += part.length;
+      s = miniFat[s];
+    }
+    return sortie;
+  };
+
+  const word = lireFlux(entrees["WordDocument"]);
+  if (!word || word.length < 0x1A6 + 4) return null;
+  const wdv = new DataView(word.buffer, word.byteOffset, word.byteLength);
+  if (wdv.getUint16(0, true) !== 0xA5EC) return null;
+  if (wdv.getUint16(0x0A, true) & 0x0100) return null; // fichier chiffré
+
+  const nomTable = (wdv.getUint16(0x0A, true) & 0x0200) ? "1Table" : "0Table";
+  const table = lireFlux(entrees[nomTable]);
+  if (!table) return null;
+  const tdv = new DataView(table.buffer, table.byteOffset, table.byteLength);
+
+  const ccpText = wdv.getInt32(0x4C, true);
+  const fcClx = wdv.getUint32(0x1A2, true);
+  const lcbClx = wdv.getUint32(0x1A6, true);
+  if (!lcbClx || fcClx + lcbClx > table.length) return null;
+
+  // Clx : on saute les Prc (0x01), puis on lit le Pcdt (0x02)
+  let p = fcClx;
+  const finClx = fcClx + lcbClx;
+  while (p < finClx && table[p] === 0x01) p += 3 + tdv.getUint16(p + 1, true);
+  if (table[p] !== 0x02) return null;
+  const lcbPlc = tdv.getUint32(p + 1, true);
+  p += 5;
+  const nbPieces = Math.floor((lcbPlc - 4) / 12);
+
+  const latin = new TextDecoder("windows-1252");
+  let texte = "";
+  for (let i = 0; i < nbPieces && texte.length < ccpText; i++) {
+    const cpDebut = tdv.getUint32(p + i * 4, true);
+    const cpFin = tdv.getUint32(p + (i + 1) * 4, true);
+    const pcd = p + (nbPieces + 1) * 4 + i * 8;
+    let fc = tdv.getUint32(pcd + 2, true);
+    const nb = Math.min(cpFin - cpDebut, ccpText - cpDebut);
+    if (nb <= 0) continue;
+    if (fc & 0x40000000) {
+      fc = (fc & 0x3FFFFFFF) >>> 1;
+      texte += latin.decode(word.subarray(fc, fc + nb));
+    } else {
+      texte += new TextDecoder("utf-16le").decode(word.subarray(fc, fc + nb * 2));
+    }
+  }
+
+  // Nettoyage : champs Word, marques de cellule, caractères de contrôle
+  let propre = "", niveau = 0, ignorer = [];
+  for (const c of texte) {
+    const k = c.charCodeAt(0);
+    if (k === 0x13) { niveau++; ignorer[niveau] = true; continue; }
+    if (k === 0x14) { if (niveau) ignorer[niveau] = false; continue; }
+    if (k === 0x15) { if (niveau) niveau--; continue; }
+    if (niveau && ignorer.slice(1, niveau + 1).some(Boolean)) continue;
+    if (k === 0x0D || k === 0x0B || k === 0x0C) propre += "\n";
+    else if (k === 0x07) propre += (propre.endsWith("\t") ? "\n" : "\t");
+    else if (k === 0x1E) propre += "-";
+    else if (k < 0x20 && k !== 0x09 && k !== 0x0A) continue;
+    else propre += c;
+  }
+  propre = propre.replace(/\t\n/g, "\n").replace(/\t$/gm, "").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return propre.length ? propre : null;
+}
+
+async function gererDocTexte(request) {
+  const buf = await request.arrayBuffer();
+  if (buf.byteLength === 0 || buf.byteLength > 10 * 1024 * 1024) {
+    return jsonResponse({ erreur: "Fichier vide ou trop gros (max 10 Mo)" }, 400);
+  }
+  let texte = null;
+  try { texte = extraireTexteDoc(buf); } catch (e) { console.error("doc-text :", e); }
+  if (!texte) {
+    return jsonResponse({ erreur: "Impossible de lire ce fichier .doc (protégé ou abîmé)" }, 422);
+  }
+  return jsonResponse({ texte });
+}
+
 export default {
   async fetch(request, env, ctx) {
     ENV_AI = env.AI || null;
@@ -945,6 +1103,9 @@ export default {
       }
       if (url.pathname === "/api/letter" && request.method === "POST") {
         return await gererGenerationDocument(request, "letter");
+      }
+      if (url.pathname === "/api/doc-text" && request.method === "POST") {
+        return await gererDocTexte(request);
       }
       if (url.pathname === "/api/translate" && request.method === "POST") {
         return await gererTranslate(request);
