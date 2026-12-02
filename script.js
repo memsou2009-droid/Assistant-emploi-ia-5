@@ -62,12 +62,7 @@ function estOffreEssai(o){
 
 (function chargerOffresDynamiquesInitiales(){
     let precedentes = JSON.parse(localStorage.getItem("offresDynamiques")) || [];
-    let maintenant = Date.now();
-    let duree = 14 * 24 * 60 * 60 * 1000;
-    let encoreValides = precedentes.filter(o =>
-        !estOffreEssai(o) &&
-        (maintenant - new Date(o.dateAjout).getTime()) < duree
-    );
+    let encoreValides = precedentes.filter(offreEncoreValable);
     // "Nouvelles" = offres de la DERNIÈRE recherche : on garde ce statut au
     // rechargement ; la recherche suivante les reclasse en anciennes.
     offres = offres.concat(encoreValides.map(o => Object.assign({}, o, { nouvelle: o.nouvelle === true })));
@@ -1128,7 +1123,40 @@ function offreAccessible(offre, niveauProfil){
   return !niveauOffre || niveauOffre <= niveauProfil;
 }
 
-const DUREE_VALIDITE_OFFRE_MS = 14 * 24 * 60 * 60 * 1000; // 2 semaines
+// ⏳ Validité d'une offre : si la date limite de dépôt a été retrouvée sur le
+// site source, l'offre disparaît une fois cette date passée. Sinon, il n'y a
+// AUCUNE expiration automatique (plus de délai de 14 jours).
+function offreEncoreValable(o){
+    if(estOffreEssai(o)) return false;
+    if(o.dateLimite){
+        let fin = new Date(o.dateLimite).getTime();
+        if(!isNaN(fin)) return Date.now() < fin + 24 * 60 * 60 * 1000;
+    }
+    return true;
+}
+
+// 🎯 Personnalisation stricte : ne garde dans la liste que les offres qui
+// correspondent au profil (métier / formation / compétences) ET au niveau
+// d'études. Les offres ajoutées à la main sont toujours conservées.
+// Renvoie le nombre d'offres retirées.
+function retenirOffresDuProfil(profil){
+
+    let pertinents = new Set(analyserOffresLocal(profil, true).map(r => r.offre.id));
+    let niveauProfil = niveauEtudesProfil(profil);
+    let filtrerParNiveau = niveauProfil > 0 && filtreNiveauActif();
+    let avant = offres.length;
+
+    offres = offres.filter(o =>
+        o.source === "Ajout manuel" ||
+        (pertinents.has(o.id) && (!filtrerParNiveau || offreAccessible(o, niveauProfil)))
+    );
+
+    try{
+        localStorage.setItem("offresDynamiques", JSON.stringify(offres.filter(o => o.dateAjout)));
+    }catch(e){}
+
+    return avant - offres.length;
+}
 
 async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil){
 
@@ -1236,16 +1264,10 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
         console.log("[Pipeline] Étape 2c — aucune offre internationale ne correspond au métier/formation en ce moment");
     }
 
-    // 🇬🇳 Les offres Guinée contournent le filtre du profil : elles sont
-    // locales, donc toujours utiles, et ne doivent jamais être écartées
-    // parce que le métier du profil ne correspond pas à leur titre.
-    let dejaRetenues = new Set(filtrees);
-    resultatsBruts
-        .filter(o => /guin/i.test((o.source || "") + " " + (o.lieu || "")))
-        .forEach(o => { if(!dejaRetenues.has(o)) filtrees.push(o); });
-
     // 🎓 On masque les offres qui demandent un diplôme supérieur à celui du
     // profil (les offres sans niveau précisé restent visibles).
+    filtrees = filtrees.filter(offreEncoreValable);
+
     let niveauProfil = niveauEtudesProfil(profil);
     let filtrerParNiveau = niveauProfil > 0 && filtreNiveauActif();
     let nombreMasquees = 0;
@@ -1263,12 +1285,7 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     let offresDynamiquesPrecedentes =
         JSON.parse(localStorage.getItem("offresDynamiques")) || [];
 
-    let maintenant = Date.now();
-
-    let offresEncoreValides = offresDynamiquesPrecedentes.filter(o =>
-        !estOffreEssai(o) &&
-        (maintenant - new Date(o.dateAjout).getTime()) < DUREE_VALIDITE_OFFRE_MS
-    );
+    let offresEncoreValides = offresDynamiquesPrecedentes.filter(offreEncoreValable);
 
     let nombreArchivees = offresDynamiquesPrecedentes.length - offresEncoreValides.length;
 
@@ -1319,6 +1336,10 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
 
     });
 
+    // 🎯 Personnalisation stricte : on retire tout ce qui ne correspond pas au profil.
+    let retirees = retenirOffresDuProfil(profil);
+    nouvellesOffres = offres.filter(o => o.nouvelle && o.dateAjout).length;
+
     // 💾 On persiste toutes les offres dynamiques (nouvelles + anciennes
     // encore valides) pour la prochaine recherche. Les offres Guinée
     // statiques n'ont pas de "dateAjout" : elles ne sont donc jamais
@@ -1339,10 +1360,11 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
         :
         `✅ ${nouvellesOffres} nouvelle(s) offre(s) réelle(s) récupérée(s) dans le monde entier` +
         (offresEncoreValides.length ? `, en plus des ${offresEncoreValides.length} offre(s) déjà trouvée(s) toujours valables.` : `.`) +
-        (nombreArchivees ? `<br>🗄️ ${nombreArchivees} offre(s) de plus de 2 semaines ont été archivées automatiquement.` : ``) +
+        (nombreArchivees ? `<br>🗄️ ${nombreArchivees} offre(s) dont la date limite est dépassée ont été retirées.` : ``) +
         `<br><br>`
     ) +
     (nombreMasquees ? `🎓 ${nombreMasquees} offre(s) masquée(s) car elles demandent un diplôme supérieur au vôtre.<br><br>` : ``) +
+    (retirees ? `🎯 ${retirees} offre(s) retirée(s) car elles ne correspondent pas à votre profil.<br><br>` : ``) +
     `📋 Détail par source :<br>${ligneDiagnostic}<br><br>Analyse en cours...`;
 
     if(nouvellesOffres > 0){
@@ -1566,7 +1588,7 @@ try{
 
 // 🔁 Version de secours calculée localement (utilisée seulement si
 // URL_WORKER_API n'est pas configuré, ou si l'appel au Worker échoue).
-function analyserOffresLocal(profil){
+function analyserOffresLocal(profil, sansAffichage){
 
 function normaliser(texte){
     return (texte || "")
@@ -1665,6 +1687,8 @@ score:score
 
 // Tri : les offres les mieux notées d'abord
 resultats.sort((a,b) => b.score - a.score);
+
+if(sansAffichage) return resultats;
 
 afficherOffresRecommandees(resultats);
 
@@ -1801,13 +1825,13 @@ function construireCarteOffre(offre, score){
     let badgeLue = dejaLue ? `<p class="badge-lue"><span style="background:#e8f5e9;color:#2e7d32;padding:2px 10px;border-radius:10px;font-size:0.9em;">✅ Offre lue</span></p>` : "";
 
     let indicationExpiration = "";
-    if(offre.dateAjout){
-        let joursRestants = Math.ceil(
-            (new Date(offre.dateAjout).getTime() + DUREE_VALIDITE_OFFRE_MS - Date.now())
-            / (24 * 60 * 60 * 1000)
-        );
-        if(joursRestants > 0){
-            indicationExpiration = `<p><small>⏳ Offre valable encore ${joursRestants} jour(s)</small></p>`;
+    if(offre.dateLimite){
+        let fin = new Date(offre.dateLimite);
+        if(!isNaN(fin.getTime())){
+            let joursRestants = Math.ceil((fin.getTime() + 24 * 60 * 60 * 1000 - Date.now()) / (24 * 60 * 60 * 1000));
+            let dateTexte = fin.toLocaleDateString("fr-FR", { day:"numeric", month:"long", year:"numeric", timeZone:"UTC" });
+            indicationExpiration = `<p><small>⏳ Date limite : ${dateTexte}` +
+                (joursRestants > 0 ? ` (${joursRestants} jour(s) restant(s))` : ``) + `</small></p>`;
         }
     }
 
