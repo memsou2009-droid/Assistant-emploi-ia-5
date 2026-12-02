@@ -513,9 +513,11 @@ function demanderNiveauEtudes(){
 
     <button onclick="enregistrerNiveauEtudes(1)">Sans diplôme / Bac</button>
 
-    <button onclick="enregistrerNiveauEtudes(2)">Bac+2 / Bac+3 (BTS, DUT, Licence)</button>
+    <button onclick="enregistrerNiveauEtudes(2)">Bac+2 (BTS, DUT, DTS)</button>
 
-    <button onclick="enregistrerNiveauEtudes(3)">Bac+4 et plus (Master, Ingénieur)</button>
+    <button onclick="enregistrerNiveauEtudes(3)">Licence (Bac+3)</button>
+
+    <button onclick="enregistrerNiveauEtudes(4)">Master et plus (Bac+4/5, Ingénieur)</button>
 
     `;
 
@@ -607,6 +609,8 @@ competence: localStorage.getItem("competenceTemp"),
 formation: localStorage.getItem("formationTemp"),
 
 niveau: Number(localStorage.getItem("niveauTemp")) || null,
+
+niveauV: 2,
 
 experience:
 localStorage.getItem("experienceTemp") || 
@@ -802,10 +806,11 @@ function modifierProfilFormulaire(){
 
     <label>Niveau d'études</label>
     <select id="modifNiveau">
-        <option value="0" ${!Number(profil.niveau) ? "selected" : ""}>Automatique (d'après ma formation)</option>
-        <option value="1" ${profil.niveau == 1 ? "selected" : ""}>${NIVEAUX_ETUDES[1]}</option>
-        <option value="2" ${profil.niveau == 2 ? "selected" : ""}>${NIVEAUX_ETUDES[2]}</option>
-        <option value="3" ${profil.niveau == 3 ? "selected" : ""}>${NIVEAUX_ETUDES[3]}</option>
+        <option value="0" ${!niveauChoisiProfil(profil) ? "selected" : ""}>Automatique (d'après ma formation)</option>
+        <option value="1" ${niveauChoisiProfil(profil) === 1 ? "selected" : ""}>${NIVEAUX_ETUDES[1]}</option>
+        <option value="2" ${niveauChoisiProfil(profil) === 2 ? "selected" : ""}>${NIVEAUX_ETUDES[2]}</option>
+        <option value="3" ${niveauChoisiProfil(profil) === 3 ? "selected" : ""}>${NIVEAUX_ETUDES[3]}</option>
+        <option value="4" ${niveauChoisiProfil(profil) === 4 ? "selected" : ""}>${NIVEAUX_ETUDES[4]}</option>
     </select>
 
     <label>
@@ -858,6 +863,7 @@ async function enregistrerModificationsProfil(){
     profil.competence = champ("modifCompetence");
     profil.formation = champ("modifFormation");
     profil.niveau = Number(document.getElementById("modifNiveau").value) || null;
+    profil.niveauV = 2;
     localStorage.setItem("filtreNiveau", document.getElementById("modifFiltreNiveau").checked ? "on" : "off");
     profil.experience = champ("modifExperience");
     profil.langues = champ("modifLangues");
@@ -1078,38 +1084,51 @@ async function rechercherOffresViaWorker(profil){
 // Durée de validité d'une offre dynamique (récupérée via API) avant
 // archivage automatique.
 // 🎓 Détecte le niveau de diplôme demandé dans un texte d'offre.
-// 0 = non précisé, 1 = sans diplôme / Bac, 2 = Bac+2 / Bac+3, 3 = Bac+4 et plus.
-// Si plusieurs niveaux sont cités (« Licence ou Master »), on retient le plus
+// 0 = non précisé, 1 = sans diplôme / Bac, 2 = Bac+2 (BTS, DUT, DTS),
+// 3 = Licence (Bac+3), 4 = Master et plus (Bac+4/5, Ingénieur, Doctorat).
+// Si plusieurs niveaux sont cités (« BTS ou Licence »), on retient le plus
 // bas pour ne pas masquer une offre à tort (sauf plusHaut = true).
 function detecterNiveauDiplome(texte, plusHaut) {
   const t = (texte || "").toLowerCase().normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
   if (!t) return 0;
   const niveaux = [];
-  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|ph\.?d\b|doctorat|doctorate|bac\s*\+\s*[4-8]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(3);
-  if (/\b(bachelor|b\.?sc\b|bts\b|dut\b|dts\b|bac\s*\+\s*[23]\b|associate'?s?\s+degree|technicien\s+specialise|university degree|college degree|diplome universitaire)/.test(t)
-      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(2);
+  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|ph\.?d\b|doctorat|doctorate|bac\s*\+\s*[4-8]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(4);
+  if (/\b(bachelor|b\.?sc\b|bac\s*\+\s*3\b)/.test(t)
+      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(3);
+  if (/\b(bts\b|dut\b|dts\b|deug\b|bac\s*\+\s*2\b|associate'?s?\s+degree|technicien\s+specialise|diplome de technicien|higher national diploma|hnd\b)/.test(t)) niveaux.push(2);
   if (/\b(sans diplome|no degree|no formal education|bepc|niveau bac\b|baccalaureat|high school|ged\b|secondary school)/.test(t)
       || /\bbac\b(?!\s*\+)/.test(t)) niveaux.push(1);
   // Formule générique (« degree required ») : seulement si aucun diplôme précis n'est cité.
-  if (!niveaux.length && /\b(degree\s+(in|required|is required)|undergraduate)/.test(t)) niveaux.push(2);
+  if (!niveaux.length && /\b(degree\s+(in|required|is required)|university degree|college degree|diplome universitaire|undergraduate)/.test(t)) niveaux.push(3);
   if (!niveaux.length) return 0;
   return plusHaut ? Math.max(...niveaux) : Math.min(...niveaux);
 }
 
 const NIVEAUX_ETUDES = {
   1: "Sans diplôme / Bac",
-  2: "Bac+2 / Bac+3 (BTS, DUT, Licence)",
-  3: "Bac+4 et plus (Master, Ingénieur)"
+  2: "Bac+2 (BTS, DUT, DTS)",
+  3: "Licence (Bac+3)",
+  4: "Master et plus (Bac+4/5, Ingénieur)"
 };
 
-// Niveau du profil : celui choisi par l'utilisateur, sinon deviné d'après le
-// texte de sa formation. 0 = inconnu (aucun filtre appliqué).
+// Niveau choisi par l'utilisateur (0 = automatique). Les anciens profils
+// (avant la séparation BTS / Licence) sont convertis : l'ancien « Bac+2/3 »
+// repasse en automatique, l'ancien « Bac+4 et plus » devient le niveau 4.
+function niveauChoisiProfil(profil){
+  if(!profil) return 0;
+  let choisi = Number(profil.niveau) || 0;
+  if(profil.niveauV === 2) return (choisi >= 1 && choisi <= 4) ? choisi : 0;
+  if(choisi === 1) return 1;
+  if(choisi === 3) return 4;
+  return 0;
+}
+
+// Niveau du profil : celui choisi, sinon deviné d'après le texte de la
+// formation. 0 = inconnu (aucun filtre appliqué).
 function niveauEtudesProfil(profil){
   if(!profil) return 0;
-  let choisi = Number(profil.niveau);
-  if(choisi >= 1 && choisi <= 3) return choisi;
-  return detecterNiveauDiplome(profil.formation, true);
+  return niveauChoisiProfil(profil) || detecterNiveauDiplome(profil.formation, true);
 }
 
 function filtreNiveauActif(){
@@ -1118,7 +1137,7 @@ function filtreNiveauActif(){
 
 // Une offre est visible si son niveau est inconnu ou inférieur/égal au profil.
 function offreAccessible(offre, niveauProfil){
-  let niveauOffre = Number(offre.niveau) ||
+  let niveauOffre = Number(offre.niveauDiplome) ||
     detecterNiveauDiplome((offre.metier || "") + " " + (offre.tags || ""));
   return !niveauOffre || niveauOffre <= niveauProfil;
 }
@@ -1133,6 +1152,52 @@ function offreEncoreValable(o){
         if(!isNaN(fin)) return Date.now() < fin + 24 * 60 * 60 * 1000;
     }
     return true;
+}
+
+// 🔎 Termes du métier du profil, enrichis par la traduction anglaise obtenue
+// lors de la recherche (rempli dans genererResultatsRecherche).
+let TERMES_METIER_PROFIL = null;
+
+// Une offre correspond au métier du profil si, dans son titre ou ses
+// mots-clés, on retrouve le métier saisi, ses synonymes FR/EN, ou sa
+// traduction. Fonctionne pour n'importe quel métier, pas seulement ceux du
+// dictionnaire de synonymes.
+function offreCorrespondAuMetier(offre, profil){
+
+    let metier = (profil && profil.metier) || "";
+    let t = textesOffre(offre);
+    let groupes = analyserRequete(metier);
+
+    if(groupes.length === 0) return true;
+
+    // 1) Synonymes connus (un métier de plusieurs mots doit retrouver tous ses groupes)
+    let trouveParSynonymes = groupes.length > 1
+        ? groupes.every(g => pointsGroupe(t, g) >= 4)
+        : pointsGroupe(t, groupes[0]) >= 4;
+    if(trouveParSynonymes) return true;
+
+    // 2) Le métier saisi et sa traduction anglaise
+    let metierConnu = groupes.some(g => g.length > 1);
+    let termes = [metier];
+    if(TERMES_METIER_PROFIL && TERMES_METIER_PROFIL.metier === metier && TERMES_METIER_PROFIL.anglais){
+        termes.push(TERMES_METIER_PROFIL.anglais);
+    }
+    let tout = t.titre + " " + t.tags;
+
+    return termes.some(terme => {
+        let n = normaliserTexte(terme).trim();
+        if(!n) return false;
+        if(contientMot(tout, n)) return true;
+        // Métier connu du dictionnaire : expression complète seulement
+        // (évite « Entry level data analyst » pour « Data entry clerk »)
+        if(metierConnu) return false;
+        let mots = n.split(/\s+/).filter(w => w.length > 2 && !MOTS_VIDES_RECHERCHE.has(w));
+        if(mots.length === 0) return false;
+        if(mots.length === 1) return variantesMot(mots[0]).some(v => contientMot(tout, v));
+        let presents = mots.filter(w => variantesMot(w).some(v => contientMot(t.titre, v))).length;
+        return presents >= Math.max(2, Math.ceil(mots.length * 2 / 3));
+    });
+
 }
 
 // 🎯 Personnalisation stricte : ne garde dans la liste que les offres qui
@@ -1222,6 +1287,7 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     // "menuisier", "infographiste"...).
     if(profil.metier){
         let [metierEnglish] = await traduireTextes([profil.metier], "en", true);
+        TERMES_METIER_PROFIL = { metier: profil.metier, anglais: metierEnglish };
         if(metierEnglish){
             motsElargisMetier.push(...motsSignificatifs(metierEnglish));
         }
@@ -1670,7 +1736,14 @@ score = Math.min(100, score + 10);
 }
 
 
-if(score > 0){
+// 🎯 Personnalisation stricte : l'offre doit correspondre au MÉTIER recherché
+// (synonymes FR/EN, traduction anglaise, quel que soit le métier du profil)
+// dans son titre ou ses mots-clés. La
+// formation ou une compétence seule ne suffit plus, sinon « Data analyst »,
+// « Sales Development » ou les offres « entry level » remontaient à tort.
+let correspondMetier = offreCorrespondAuMetier(offre, profil);
+
+if(score > 0 && correspondMetier){
 
 resultats.push({
 
