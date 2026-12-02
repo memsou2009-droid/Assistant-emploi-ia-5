@@ -43,25 +43,53 @@ const OFFRES_GUINEE = [
 
 // Détecte une adresse email dans un texte ; sinon renvoie l'URL par défaut.
 // 🎓 Détecte le niveau de diplôme demandé dans un texte d'offre.
-// 0 = non précisé, 1 = sans diplôme / Bac, 2 = Bac+2 (BTS, DUT, DTS),
-// 3 = Licence (Bac+3), 4 = Master et plus (Bac+4/5, Ingénieur, Doctorat).
-// Si plusieurs niveaux sont cités (« BTS ou Licence »), on retient le plus
-// bas pour ne pas masquer une offre à tort (sauf plusHaut = true).
+// 0 = non précisé, 1 = aucun diplôme / primaire, 2 = BEPC, 3 = Bac,
+// 4 = Bac+2 (BTS, DUT), 5 = Bac+3 (Licence), 6 = Bac+4/5 (Master, Ingénieur),
+// 7 = Doctorat. Si plusieurs niveaux sont cités (« BTS ou Licence »), on
+// retient le plus bas (l'employeur accepte explicitement le plus bas). Le niveau
+// n'est JAMAIS relevé ni abaissé à cause de l'expérience professionnelle.
 function detecterNiveauDiplome(texte, plusHaut) {
-  const t = (texte || "").toLowerCase().normalize("NFD")
+  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
-  if (!t) return 0;
+  if (!t.trim()) return 0;
   const niveaux = [];
-  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|ph\.?d\b|doctorat|doctorate|bac\s*\+\s*[4-8]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(4);
+  if (/\b(ph\.?d\b|doctorat|doctorate|bac\s*\+\s*8)/.test(t)) niveaux.push(7);
+  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|bac\s*\+\s*[4-7]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(6);
   if (/\b(bachelor|b\.?sc\b|bac\s*\+\s*3\b)/.test(t)
-      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(3);
-  if (/\b(bts\b|dut\b|dts\b|deug\b|bac\s*\+\s*2\b|associate'?s?\s+degree|technicien\s+specialise|diplome de technicien|higher national diploma|hnd\b)/.test(t)) niveaux.push(2);
-  if (/\b(sans diplome|no degree|no formal education|bepc|niveau bac\b|baccalaureat|high school|ged\b|secondary school)/.test(t)
-      || /\bbac\b(?!\s*\+)/.test(t)) niveaux.push(1);
+      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(5);
+  if (/\b(bts\b|dut\b|dts\b|deug\b|bac\s*\+\s*2\b|associate'?s?\s+degree|technicien\s+specialise|diplome de technicien|higher national diploma|hnd\b)/.test(t)) niveaux.push(4);
+  if (/\b(baccalaureat|high school|ged\b|secondary school|niveau bac\b)/.test(t) || /\bbac\b(?!\s*\+)/.test(t)) niveaux.push(3);
+  if (/\b(bepc|brevet des colleges|middle school)/.test(t)) niveaux.push(2);
+  if (/\b(sans diplome|aucun diplome|no degree|no diploma|no formal education|niveau primaire|primary school|certificat d'etudes primaires)/.test(t)) niveaux.push(1);
   // Formule générique (« degree required ») : seulement si aucun diplôme précis n'est cité.
-  if (!niveaux.length && /\b(degree\s+(in|required|is required)|university degree|college degree|diplome universitaire|undergraduate)/.test(t)) niveaux.push(3);
+  if (!niveaux.length && /\b(degree\s+(in|required|is required)|university degree|college degree|diplome universitaire|undergraduate)/.test(t)) niveaux.push(5);
   if (!niveaux.length) return 0;
   return plusHaut ? Math.max(...niveaux) : Math.min(...niveaux);
+}
+
+// 🌱 Offre ouverte aux débutants / sans diplôme / avec formation sur place.
+function detecterAccessible(texte) {
+  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
+  return /(sans diplome|aucun diplome|no degree|no diploma|diplome non requis|no experience|sans experience|aucune experience|experience non requise|debutants? (?:acceptes?|bienvenus?)|beginners? welcome|entry[- ]level|stagiaire|\bstage\b|internship|\bintern\b|apprenti|apprentice|formation (?:assuree|sur le terrain|en interne|fournie)|on[- ]the[- ]job training|training (?:provided|will be provided)|we will train|will train)/.test(t);
+}
+
+// 🚫 Offre suspecte : frais d'inscription, de candidature, de recrutement,
+// paiement pour postuler ou achat obligatoire d'une formation.
+function detecterFrais(texte) {
+  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
+  return /(frais d'inscription|frais de dossier|frais de recrutement|frais de candidature|frais de formation|payer pour (?:postuler|candidater)|paiement (?:obligatoire|requis|prealable)|registration fee|application fee|recruitment fee|training fee|pay (?:a |an )?(?:small )?(?:fee|deposit)|deposit required|achat (?:obligatoire )?(?:d'une|de la|du) (?:formation|kit)|(?:purchase|buy) (?:a |the )?(?:training|course|starter kit)|western union|moneygram|send (?:us )?(?:money|a payment))/.test(t);
+}
+
+// 💼 Expérience demandée (si l'annonce la précise).
+function extraireExperience(texte) {
+  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
+  const m = t.match(/(\d{1,2})\s*\+?\s*(?:ans?|years?)\s*(?:d'|de |of )?\s*(?:experience|exp\b)/);
+  if (m) return m[1] + " an(s)";
+  if (/(sans experience|aucune experience|experience non requise|no experience|debutants? (?:acceptes?|bienvenus?))/.test(t)) return "Débutant accepté";
+  return "";
 }
 
 // 📅 Cherche la date limite de dépôt des dossiers dans le texte de l'offre.
@@ -106,14 +134,42 @@ function dateIso(v) {
   return d.toISOString().slice(0, 10);
 }
 
-function detecterModeEnvoi(texte, urlParDefaut) {
-  const niveauDiplome = detecterNiveauDiplome(texte);
-  const dateLimite = detecterDateLimite(texte);
+
+// 📋 Informations complémentaires affichées sur la carte (uniquement si la
+// source les fournit : rien n'est inventé).
+function enrichirOffre(job, texte) {
+  if (!job) return {};
+  const nettoyer = (h) => String(h || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  const resume = nettoyer(texte || job.excerpt || job.jobExcerpt || job.snippet || "").slice(0, 280);
+  const contrat = enTexte(job.job_types || job.jobType || job.employmentType || job.contract_type || "");
+  const nb = (v) => (Number(v) > 0 ? Number(v) : 0);
+  const min = nb(job.salary_min || job.minSalary || job.salaryMin);
+  const max = nb(job.salary_max || job.maxSalary || job.salaryMax);
+  const devise = job.salaryCurrency || job.currency || "";
+  let salaire = "";
+  if (min || max) salaire = (min && max ? min + " – " + max : (min || max)) + (devise ? " " + devise : "");
+  const datePublication = dateIso(job.created_at || job.date || job.pubDate || job.publication_date || job.published_at || job.datePosted);
+  const competences = Array.isArray(job.tags) ? job.tags.filter((x) => typeof x === "string").slice(0, 8).join(", ") : "";
+  return { resume, contrat, salaire, datePublication, competences };
+}
+
+function detecterModeEnvoi(texte, urlParDefaut, job) {
+  const titre = job ? (job.title || job.position || job.jobTitle || job.name || job.metier || "") : "";
+  const complet = (texte || "") + " " + titre;
+  const infos = {
+    niveauDiplome: detecterNiveauDiplome(complet),
+    dateLimite: detecterDateLimite(texte),
+    accessible: detecterAccessible(complet),
+    frais: detecterFrais(complet),
+    experience: extraireExperience(complet),
+    ...enrichirOffre(job, texte),
+  };
   if (texte) {
     const trouve = texte.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-    if (trouve) return { mode: "email", contact: trouve[0], niveauDiplome, dateLimite };
+    if (trouve) return { mode: "email", contact: trouve[0], ...infos };
   }
-  return { mode: "site", contact: urlParDefaut, niveauDiplome, dateLimite };
+  return { mode: "site", contact: urlParDefaut, ...infos };
 }
 
 function dedupliquer(offres) {
@@ -137,13 +193,13 @@ async function recupererArbeitnow() {
   }
   const data = await res.json();
   return (data.data || []).map((job) => {
-    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.description, job.url);
+    const { mode, contact, ...infos } = detecterModeEnvoi(job.description, job.url, job);
     return {
       metier: job.title,
       entreprise: job.company_name,
       lieu: job.location || (job.remote ? "Télétravail" : "Non précisé"),
       remote: !!job.remote,
-      mode, contact, niveauDiplome, dateLimite,
+      mode, contact, ...infos,
       documents: ["CV", "Lettre de motivation"],
       source: "Arbeitnow",
       tags: (job.tags || []).join(" "),
@@ -171,13 +227,13 @@ async function recupererRemoteOK() {
     .filter((job) => job.id && job.position)
     .map((job) => {
       const urlOffre = job.url || "https://remoteok.com/remote-jobs/" + job.id;
-      const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.description, urlOffre);
+      const { mode, contact, ...infos } = detecterModeEnvoi(job.description, urlOffre, job);
       return {
         metier: job.position,
         entreprise: job.company,
         lieu: job.location || "Télétravail",
         remote: true,
-        mode, contact, niveauDiplome, dateLimite,
+        mode, contact, ...infos,
         documents: ["CV", "Lettre de motivation"],
         source: "RemoteOK",
         tags: (job.tags || []).join(" "),
@@ -194,13 +250,13 @@ async function recupererJobicy() {
   }
   const data = await res.json();
   return (data.jobs || []).map((job) => {
-    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.jobDescription, job.url);
+    const { mode, contact, ...infos } = detecterModeEnvoi(job.jobDescription, job.url, job);
     return {
       metier: job.jobTitle,
       entreprise: job.companyName,
       lieu: job.jobGeo || "Télétravail",
       remote: true,
-      mode, contact, niveauDiplome, dateLimite,
+      mode, contact, ...infos,
       documents: ["CV", "Lettre de motivation"],
       source: "Jobicy",
       tags: (job.jobIndustry || "") + " " + (job.jobExcerpt || ""),
@@ -210,13 +266,13 @@ async function recupererJobicy() {
 
 function recupererGuinee() {
   return OFFRES_GUINEE.map((job) => {
-    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.description, job.contact);
+    const { mode, contact, ...infos } = detecterModeEnvoi(job.description, job.contact, job);
     return {
       metier: job.metier,
       entreprise: job.entreprise,
       lieu: job.lieu || "Guinée",
       remote: false,
-      mode, contact, niveauDiplome, dateLimite,
+      mode, contact, ...infos,
       documents: ["CV", "Lettre de motivation"],
       source: "EmploiGuinée",
       tags: (job.description || "").toLowerCase(),
@@ -345,13 +401,13 @@ async function recupererHimalayas() {
   const data = await res.json();
   return (data.jobs || []).map((job) => {
     const urlOffre = job.applicationLink || job.url || "https://himalayas.app/jobs";
-    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.description, urlOffre);
+    const { mode, contact, ...infos } = detecterModeEnvoi(job.description, urlOffre, job);
     return {
       metier: job.title,
       entreprise: job.companyName || "Non précisé",
       lieu: enTexte(job.locationRestrictions) || "Télétravail",
       remote: true,
-      mode, contact, niveauDiplome, dateLimite: dateIso(job.expiryDate) || dateLimite,
+      mode, contact, ...infos, dateLimite: dateIso(job.expiryDate) || infos.dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: "Himalayas",
       tags: enTexte(job.categories) + " " + (job.excerpt || ""),
@@ -365,14 +421,14 @@ async function recupererTheMuse() {
   const data = await res.json();
   return (data.results || []).map((job) => {
     const urlOffre = (job.refs && job.refs.landing_page) || "https://www.themuse.com/jobs";
-    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.contents, urlOffre);
+    const { mode, contact, ...infos } = detecterModeEnvoi(job.contents, urlOffre, job);
     const lieu = enTexte(job.locations) || "Non précisé";
     return {
       metier: job.name,
       entreprise: (job.company && job.company.name) || "Non précisé",
       lieu,
       remote: /flexible|remote/i.test(lieu),
-      mode, contact, niveauDiplome, dateLimite,
+      mode, contact, ...infos,
       documents: ["CV", "Lettre de motivation"],
       source: "The Muse",
       tags: enTexte(job.categories) + " " + enTexte(job.levels),
@@ -395,13 +451,13 @@ async function recupererJsonGenerique(nom, url, lieuParDefaut, remote) {
   const offres = liste.map((job) => {
     const metier = job.title || job.position || job.job_title || job.name || job.jobTitle;
     const urlOffre = job.url || job.link || job.apply_url || job.applyUrl || job.applicationLink || job.job_url || url;
-    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.description || job.snippet, urlOffre);
+    const { mode, contact, ...infos } = detecterModeEnvoi(job.description || job.snippet, urlOffre, job);
     return {
       metier,
       entreprise: enTexte(job.company_name || job.company || job.companyName || job.employer || job.organization) || "Non précisé",
       lieu: enTexte(job.location || job.country || job.city || job.jobGeo) || lieuParDefaut,
       remote: remote || /remote|télétravail/i.test(enTexte(job.location)),
-      mode, contact, niveauDiplome, dateLimite,
+      mode, contact, ...infos,
       documents: ["CV", "Lettre de motivation"],
       source: nom,
       tags: enTexte(job.tags || job.category || job.categories || job.skills) + " " + (job.description || "").slice(0, 200),
@@ -514,6 +570,10 @@ async function gererJobs(request, ctx) {
   // Afrique / Guinée en tête de liste (offres locales prioritaires)
   offres = parSource["GoAfricaOnline"].concat(parSource["ProGigFinder"], recupererGuinee(), offres);
   offres = dedupliquer(offres);
+
+  // 🚫 Offres suspectes (frais, paiement pour postuler) et offres dont la date limite est passée
+  const aujourdhui = new Date().toISOString().slice(0, 10);
+  offres = offres.filter((o) => !o.frais && (!o.dateLimite || o.dateLimite >= aujourdhui));
 
   const reponse = jsonResponse({
     genereLe: new Date().toISOString(),
