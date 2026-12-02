@@ -62,13 +62,56 @@ function detecterNiveauDiplome(texte, plusHaut) {
   return plusHaut ? Math.max(...niveaux) : Math.min(...niveaux);
 }
 
+// 📅 Cherche la date limite de dépôt des dossiers dans le texte de l'offre.
+// Renvoie "AAAA-MM-JJ" ou null si aucune date limite n'est trouvée.
+const MOIS_DATE = {janvier:1,fevrier:2,mars:3,avril:4,mai:5,juin:6,juillet:7,aout:8,septembre:9,octobre:10,novembre:11,decembre:12,
+  january:1,february:2,march:3,april:4,june:6,july:7,august:8,september:9,october:10,november:11,december:12,
+  jan:1,feb:2,mar:3,apr:4,jun:6,jul:7,aug:8,sep:9,sept:9,oct:10,nov:11,dec:12,janv:1,fev:2,avr:4,juil:7};
+
+function dateValide(a, m, j) {
+  const an = new Date().getFullYear();
+  if (m < 1 || m > 12 || j < 1 || j > 31 || a < an - 1 || a > an + 2) return null;
+  return a + "-" + String(m).padStart(2, "0") + "-" + String(j).padStart(2, "0");
+}
+
+function lireUneDate(f) {
+  let r;
+  if ((r = f.match(/\b(\d{4})-(\d{2})-(\d{2})\b/))) return dateValide(+r[1], +r[2], +r[3]);
+  if ((r = f.match(/\b(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4})\b/))) return dateValide(+r[3], +r[2], +r[1]);
+  if ((r = f.match(/\b(\d{1,2})(?:er|st|nd|rd|th)?\s+(?:de\s+)?([a-z]+)\.?,?\s+(\d{4})\b/)) && MOIS_DATE[r[2]]) return dateValide(+r[3], MOIS_DATE[r[2]], +r[1]);
+  if ((r = f.match(/\b([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/)) && MOIS_DATE[r[1]]) return dateValide(+r[3], MOIS_DATE[r[1]], +r[2]);
+  return null;
+}
+
+function detecterDateLimite(texte) {
+  if (!texte) return null;
+  const t = String(texte).replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").toLowerCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
+  const cle = /(date limite|date de cloture|date de fin|cloture des candidatures|cloture|deadline|closing date|closes on|close date|application closes|apply before|apply by|valid until|valid through|expires?(?: on)?|avant le|jusqu'au|au plus tard le|dernier delai|limite de depot|delai de depot)/g;
+  let m;
+  while ((m = cle.exec(t))) {
+    const d = lireUneDate(t.slice(m.index, m.index + 90));
+    if (d) return d;
+  }
+  return null;
+}
+
+// Date fournie directement par une API (secondes, millisecondes ou texte)
+function dateIso(v) {
+  if (v == null || v === "") return null;
+  let d = typeof v === "number" ? new Date(v < 1e12 ? v * 1000 : v) : new Date(v);
+  if (isNaN(d.getTime())) return null;
+  return d.toISOString().slice(0, 10);
+}
+
 function detecterModeEnvoi(texte, urlParDefaut) {
   const niveau = detecterNiveauDiplome(texte);
+  const dateLimite = detecterDateLimite(texte);
   if (texte) {
     const trouve = texte.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-    if (trouve) return { mode: "email", contact: trouve[0], niveau };
+    if (trouve) return { mode: "email", contact: trouve[0], niveau, dateLimite };
   }
-  return { mode: "site", contact: urlParDefaut, niveau };
+  return { mode: "site", contact: urlParDefaut, niveau, dateLimite };
 }
 
 function dedupliquer(offres) {
@@ -92,13 +135,13 @@ async function recupererArbeitnow() {
   }
   const data = await res.json();
   return (data.data || []).map((job) => {
-    const { mode, contact, niveau } = detecterModeEnvoi(job.description, job.url);
+    const { mode, contact, niveau, dateLimite } = detecterModeEnvoi(job.description, job.url);
     return {
       metier: job.title,
       entreprise: job.company_name,
       lieu: job.location || (job.remote ? "Télétravail" : "Non précisé"),
       remote: !!job.remote,
-      mode, contact, niveau,
+      mode, contact, niveau, dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: "Arbeitnow",
       tags: (job.tags || []).join(" "),
@@ -126,13 +169,13 @@ async function recupererRemoteOK() {
     .filter((job) => job.id && job.position)
     .map((job) => {
       const urlOffre = job.url || "https://remoteok.com/remote-jobs/" + job.id;
-      const { mode, contact, niveau } = detecterModeEnvoi(job.description, urlOffre);
+      const { mode, contact, niveau, dateLimite } = detecterModeEnvoi(job.description, urlOffre);
       return {
         metier: job.position,
         entreprise: job.company,
         lieu: job.location || "Télétravail",
         remote: true,
-        mode, contact, niveau,
+        mode, contact, niveau, dateLimite,
         documents: ["CV", "Lettre de motivation"],
         source: "RemoteOK",
         tags: (job.tags || []).join(" "),
@@ -149,13 +192,13 @@ async function recupererJobicy() {
   }
   const data = await res.json();
   return (data.jobs || []).map((job) => {
-    const { mode, contact, niveau } = detecterModeEnvoi(job.jobDescription, job.url);
+    const { mode, contact, niveau, dateLimite } = detecterModeEnvoi(job.jobDescription, job.url);
     return {
       metier: job.jobTitle,
       entreprise: job.companyName,
       lieu: job.jobGeo || "Télétravail",
       remote: true,
-      mode, contact, niveau,
+      mode, contact, niveau, dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: "Jobicy",
       tags: (job.jobIndustry || "") + " " + (job.jobExcerpt || ""),
@@ -165,13 +208,13 @@ async function recupererJobicy() {
 
 function recupererGuinee() {
   return OFFRES_GUINEE.map((job) => {
-    const { mode, contact, niveau } = detecterModeEnvoi(job.description, job.contact);
+    const { mode, contact, niveau, dateLimite } = detecterModeEnvoi(job.description, job.contact);
     return {
       metier: job.metier,
       entreprise: job.entreprise,
       lieu: job.lieu || "Guinée",
       remote: false,
-      mode, contact, niveau,
+      mode, contact, niveau, dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: "EmploiGuinée",
       tags: (job.description || "").toLowerCase(),
@@ -300,13 +343,13 @@ async function recupererHimalayas() {
   const data = await res.json();
   return (data.jobs || []).map((job) => {
     const urlOffre = job.applicationLink || job.url || "https://himalayas.app/jobs";
-    const { mode, contact, niveau } = detecterModeEnvoi(job.description, urlOffre);
+    const { mode, contact, niveau, dateLimite } = detecterModeEnvoi(job.description, urlOffre);
     return {
       metier: job.title,
       entreprise: job.companyName || "Non précisé",
       lieu: enTexte(job.locationRestrictions) || "Télétravail",
       remote: true,
-      mode, contact, niveau,
+      mode, contact, niveau, dateLimite: dateIso(job.expiryDate) || dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: "Himalayas",
       tags: enTexte(job.categories) + " " + (job.excerpt || ""),
@@ -320,14 +363,14 @@ async function recupererTheMuse() {
   const data = await res.json();
   return (data.results || []).map((job) => {
     const urlOffre = (job.refs && job.refs.landing_page) || "https://www.themuse.com/jobs";
-    const { mode, contact, niveau } = detecterModeEnvoi(job.contents, urlOffre);
+    const { mode, contact, niveau, dateLimite } = detecterModeEnvoi(job.contents, urlOffre);
     const lieu = enTexte(job.locations) || "Non précisé";
     return {
       metier: job.name,
       entreprise: (job.company && job.company.name) || "Non précisé",
       lieu,
       remote: /flexible|remote/i.test(lieu),
-      mode, contact, niveau,
+      mode, contact, niveau, dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: "The Muse",
       tags: enTexte(job.categories) + " " + enTexte(job.levels),
@@ -350,13 +393,13 @@ async function recupererJsonGenerique(nom, url, lieuParDefaut, remote) {
   const offres = liste.map((job) => {
     const metier = job.title || job.position || job.job_title || job.name || job.jobTitle;
     const urlOffre = job.url || job.link || job.apply_url || job.applyUrl || job.applicationLink || job.job_url || url;
-    const { mode, contact, niveau } = detecterModeEnvoi(job.description || job.snippet, urlOffre);
+    const { mode, contact, niveau, dateLimite } = detecterModeEnvoi(job.description || job.snippet, urlOffre);
     return {
       metier,
       entreprise: enTexte(job.company_name || job.company || job.companyName || job.employer || job.organization) || "Non précisé",
       lieu: enTexte(job.location || job.country || job.city || job.jobGeo) || lieuParDefaut,
       remote: remote || /remote|télétravail/i.test(enTexte(job.location)),
-      mode, contact, niveau,
+      mode, contact, niveau, dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: nom,
       tags: enTexte(job.tags || job.category || job.categories || job.skills) + " " + (job.description || "").slice(0, 200),
