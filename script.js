@@ -884,6 +884,15 @@ function modifierProfilFormulaire(){
     <label>Expérience</label>
     <input id="modifExperience" value="${profil.experience || ''}">
 
+    <label>Niveau d'expérience (sert à masquer les offres trop avancées)</label>
+    <select id="modifNiveauExp">
+        <option value="0" ${!profil.niveauExp ? "selected" : ""}>Automatique (d'après mon expérience)</option>
+        <option value="1" ${profil.niveauExp === 1 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[1]}</option>
+        <option value="2" ${profil.niveauExp === 2 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[2]}</option>
+        <option value="3" ${profil.niveauExp === 3 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[3]}</option>
+        <option value="4" ${profil.niveauExp === 4 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[4]}</option>
+    </select>
+
     <label>Langues parlées</label>
     <input id="modifLangues" value="${profil.langues || ''}">
 
@@ -931,6 +940,7 @@ async function enregistrerModificationsProfil(){
     profil.preference = document.getElementById("modifPreference").value;
     localStorage.removeItem("elargirRecherche");
     profil.experience = champ("modifExperience");
+    profil.niveauExp = Number(document.getElementById("modifNiveauExp").value) || 0;
     profil.langues = champ("modifLangues");
     profil.loisirs = champ("modifLoisirs");
 
@@ -1246,6 +1256,106 @@ function offreAccessible(offre, niveauProfil){
   return !niveauOffre || niveauOffre <= niveauProfil;
 }
 
+// 🎚️ Niveau d'expérience (0 = inconnu, 1 = débutant, 2 = junior, 3 = confirmé, 4 = senior)
+// Même dictionnaire que dans le Worker (index.js) : à compléter à la main.
+const NIVEAUX_EXPERIENCE = {
+  1: "Débutant / stagiaire",
+  2: "Junior (0 à 2 ans)",
+  3: "Confirmé (3 à 4 ans)",
+  4: "Senior (5 ans et plus)"
+};
+
+const DICO_NIVEAU_EXPERIENCE = {
+  4: ["senior", "sr", "lead", "principal", "head of", "director", "directeur", "directrice",
+      "vp", "vice president", "chief", "architect", "architecte", "expert",
+      "staff engineer", "staff developer", "staff software", "ingenieur senior"],
+  3: ["manager", "mid level", "mid-level", "intermediate", "confirme", "experimente",
+      "experienced", "chef de projet", "chef d'equipe", "responsable"],
+  2: ["junior", "jr", "graduate", "entry level", "entry-level", "debutant", "jeune diplome"],
+  1: ["stagiaire", "stage", "intern", "internship", "trainee", "apprenti", "apprentice", "alternance"]
+};
+
+const EXCLUSIONS_NIVEAU_EXPERIENCE = /lead(?:s|ing)?\s+(?:generation|gen)\b|lead\s+(?:qualification|nurturing)|stage\s+(?:lighting|crew)/g;
+
+function nettoyerPourNiveau(texte){
+  return String(texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
+}
+
+function anneesVersNiveauExperience(annees){
+  if(annees >= 5) return 4;
+  if(annees >= 3) return 3;
+  if(annees >= 1) return 2;
+  return 1;
+}
+
+// Niveau lu dans le titre d'une offre (sert aux offres déjà enregistrées
+// qui n'ont pas encore de niveau calculé par le Worker).
+function detecterNiveauExperienceTitre(titre){
+  let t = nettoyerPourNiveau(titre).replace(EXCLUSIONS_NIVEAU_EXPERIENCE, " ");
+  let niveau = 0;
+  for(let n of Object.keys(DICO_NIVEAU_EXPERIENCE)){
+    for(let mot of DICO_NIVEAU_EXPERIENCE[n]){
+      let motEchappe = mot.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if(new RegExp("(?<![a-z])" + motEchappe + "(?![a-z])").test(t)) niveau = Math.max(niveau, Number(n));
+    }
+  }
+  return niveau;
+}
+
+// Niveau d'expérience du candidat : celui choisi dans le profil, sinon
+// déduit des années citées dans le champ « Expérience » (3 = confirmé si
+// aucune durée n'est écrite : les offres senior restent masquées).
+function niveauExperienceProfil(profil){
+  if(!profil) return 0;
+  let choisi = Number(profil.niveauExp) || 0;
+  if(choisi >= 1 && choisi <= 4) return choisi;
+  let texte = nettoyerPourNiveau(profil.experience);
+  let annees = 0;
+  for(let m of texte.matchAll(/(\d{1,2})\s*\+?\s*(?:ans?|years?)/g)){
+    annees = Math.max(annees, Number(m[1]));
+  }
+  return annees > 0 ? anneesVersNiveauExperience(annees) : 3;
+}
+
+function niveauExperienceOffre(offre){
+  return Number(offre.niveauExperience) || detecterNiveauExperienceTitre(offre.metier);
+}
+
+// 🌍 Lieux ouverts au monde entier (aucune restriction de pays)
+function lieuOuvertAuMonde(lieu){
+  let l = nettoyerPourNiveau(lieu).trim();
+  if(!l) return true;
+  return /(anywhere|worldwide|world wide|global|remote|teletravail|monde|international|africa|afrique|emea|non precise)/.test(l);
+}
+
+function lieuCorrespondAuProfil(lieu, profil){
+  let l = nettoyerPourNiveau(lieu);
+  if(!l || !profil) return false;
+  let mots = [nettoyerPourNiveau(profil.pays), nettoyerPourNiveau(profil.ville)].filter(Boolean);
+  if(mots.some(m => m.indexOf("guinee") !== -1)) mots.push("guinea", "conakry", "coyah");
+  return mots.some(m => l.indexOf(m) !== -1);
+}
+
+// Offre impossible à suivre depuis le pays du candidat : télétravail limité à
+// un autre pays, ou annonce qui exige de résider / travailler ailleurs.
+function offreAccessibleParPays(offre, profil){
+  if(lieuCorrespondAuProfil(offre.lieu, profil)) return true;
+  if(offre.restrictionLieu) return false;
+  if(offre.remote && !lieuOuvertAuMonde(offre.lieu)) return false;
+  return true;
+}
+
+// Règle absolue : jamais d'offre qui demande plus d'expérience que le profil
+// (ex. « Senior ») ni qui est réservée à un autre pays.
+function offreAccessibleProfil(offre, profil){
+  if(offre.source === "Ajout manuel") return true;
+  let niveauProfil = niveauExperienceProfil(profil);
+  let niveauOffre = niveauExperienceOffre(offre);
+  if(niveauProfil > 0 && niveauOffre > niveauProfil) return false;
+  return offreAccessibleParPays(offre, profil);
+}
+
 function niveauRequisOffre(offre){
   return Number(offre.niveauDiplome) ||
     detecterNiveauDiplome((offre.metier || "") + " " + (offre.tags || ""));
@@ -1274,6 +1384,7 @@ function echapperHtmlOffre(t){
 function garantirSectionOffres(id, titre, aide){
   if(document.getElementById(id)) return;
   let ancre = document.getElementById("offresAnciennes");
+  if(ancre) ancre = ancre.closest("details.section-offres") || ancre;
   if(!ancre || !ancre.parentNode) return;
   let bloc = document.createElement("div");
   bloc.innerHTML = `<h2>${titre}</h2><p><small>${aide}</small></p><div id="${id}"></div>`;
@@ -1365,7 +1476,7 @@ function retenirOffresDuProfil(profil){
 
     offres = offres.filter(o =>
         o.source === "Ajout manuel" ||
-        (pertinents.has(o.id) && !o.frais && (!filtrerParNiveau || offreAccessible(o, niveauProfil)))
+        (pertinents.has(o.id) && !o.frais && offreAccessibleProfil(o, profil) && (!filtrerParNiveau || offreAccessible(o, niveauProfil)))
     );
 
     try{
@@ -1496,6 +1607,13 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
         console.log("[Pipeline] Filtre niveau d'études (" + niveauProfil + ") — masquées :", nombreMasquees);
     }
 
+    // 🎚️ Expérience demandée (senior...) et pays imposé : toujours appliqué,
+    // même si le niveau d'études du profil est inconnu.
+    let avantFiltreExperience = filtrees.length;
+    filtrees = filtrees.filter(o => offreAccessibleProfil(o, profil));
+    let nombreMasqueesExperience = avantFiltreExperience - filtrees.length;
+    console.log("[Pipeline] Filtre expérience / pays — masquées :", nombreMasqueesExperience);
+
     // 🕑 On recharge les offres dynamiques (issues des API) trouvées lors
     // des recherches précédentes et persistées dans localStorage, pour ne
     // pas les perdre en rechargeant la page — puis on archive (retire)
@@ -1512,6 +1630,7 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     offres = JSON.parse(JSON.stringify(offresGuinee)).concat(
         offresEncoreValides
             .filter(o => !filtrerParNiveau || offreAccessible(o, niveauProfil))
+            .filter(o => offreAccessibleProfil(o, profil))
             .map(o => Object.assign({}, o, { nouvelle:false }))
     );
 
@@ -1582,6 +1701,7 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
         `<br><br>`
     ) +
     (nombreMasquees ? `🎓 ${nombreMasquees} offre(s) masquée(s) car elles demandent un diplôme supérieur au vôtre.<br><br>` : ``) +
+    (nombreMasqueesExperience ? `🎚️ ${nombreMasqueesExperience} offre(s) masquée(s) car elles demandent plus d'expérience que vous, ou sont réservées à un autre pays.<br><br>` : ``) +
     (retirees ? `🎯 ${retirees} offre(s) retirée(s) car elles ne correspondent pas à votre profil.<br><br>` : ``) +
     `📋 Détail par source :<br>${ligneDiagnostic}<br><br>Analyse en cours...`;
 
@@ -2245,6 +2365,81 @@ window.addEventListener("popstate", () => {
     revenirALOffre();
 });
 
+//////////////////////////////////////////////////////
+// 📂 SECTIONS D'OFFRES DÉPLIABLES
+// Chaque section (Nouvelles offres, Recommandées, Télétravail...) a un grand
+// titre lisible en haut, avec le nombre d'offres, et se déroule / se replie
+// d'un simple appui sur le titre.
+//////////////////////////////////////////////////////
+const SECTIONS_OFFRES = {
+  offresNouvelles:    { titre: "🆕 Nouvelles offres",           ouverte: true },
+  offresRecommandees: { titre: "✨ Recommandées pour vous",     ouverte: true },
+  offresGuinee:       { titre: "📍 Offres en Guinée",           ouverte: true },
+  offresRemote:       { titre: "🌍 Télétravail",                ouverte: false },
+  offresAnciennes:    { titre: "📂 Autres offres",              ouverte: false },
+  offresAccessibles:  { titre: "🌱 Opportunités accessibles",   ouverte: false },
+  offresAVerifier:    { titre: "🔍 Niveau d'études à vérifier", ouverte: false }
+};
+
+function injecterStyleSectionsOffres(){
+  if(document.getElementById("styleSectionsOffres")) return;
+  let style = document.createElement("style");
+  style.id = "styleSectionsOffres";
+  style.textContent = `
+    details.section-offres{margin:14px 0;border:1px solid #c9d6ea;border-radius:12px;background:#fff;overflow:hidden}
+    details.section-offres>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;
+      padding:14px 16px;font-size:1.2rem;font-weight:700;line-height:1.3;background:#eaf1fc;color:#0b3d91;
+      -webkit-tap-highlight-color:transparent}
+    details.section-offres>summary::-webkit-details-marker{display:none}
+    details.section-offres>summary::after{content:"▼";margin-left:auto;font-size:.85rem;transition:transform .2s}
+    details.section-offres[open]>summary::after{transform:rotate(180deg)}
+    details.section-offres .section-offres-nb{background:#0b3d91;color:#fff;border-radius:999px;
+      padding:2px 10px;font-size:.85rem;font-weight:600}
+    details.section-offres>*:not(summary){padding:10px 12px}
+  `;
+  document.head.appendChild(style);
+}
+
+// Transforme (une seule fois) « titre + zone d'offres » en section dépliable.
+function garantirEnteteDepliable(idZone){
+  let zone = document.getElementById(idZone);
+  let infos = SECTIONS_OFFRES[idZone];
+  if(!zone || !infos) return;
+  if(zone.closest("details.section-offres")) return;
+
+  injecterStyleSectionsOffres();
+
+  let precedent = zone.previousElementSibling;
+  let ancienTitre = (precedent && /^H[1-6]$/.test(precedent.tagName)) ? precedent : null;
+
+  // Petit texte d'aide éventuel entre l'ancien titre et la zone (cas des
+  // sections créées par garantirSectionOffres) : il suit la section.
+  let aide = null;
+  if(!ancienTitre && precedent && precedent.tagName === "P"
+     && precedent.previousElementSibling && /^H[1-6]$/.test(precedent.previousElementSibling.tagName)){
+    aide = precedent;
+    ancienTitre = precedent.previousElementSibling;
+  }
+
+  let details = document.createElement("details");
+  details.className = "section-offres";
+  details.open = !!infos.ouverte;
+
+  let resume = document.createElement("summary");
+  resume.innerHTML = `<span>${infos.titre}</span><span class="section-offres-nb" id="${idZone}_nb">0</span>`;
+  details.appendChild(resume);
+
+  zone.parentNode.insertBefore(details, ancienTitre || zone);
+  if(aide) details.appendChild(aide);
+  details.appendChild(zone);
+  if(ancienTitre) ancienTitre.style.display = "none";
+}
+
+function majNombreSection(idZone, total){
+  let nb = document.getElementById(idZone + "_nb");
+  if(nb) nb.textContent = String(total || 0);
+}
+
 const NOMBRE_INITIAL_PAR_SECTION = 3;
 
 function rendreSectionRepliable(idConteneur, items, construireCarte, messageVide, nombreInitial){
@@ -2252,6 +2447,9 @@ function rendreSectionRepliable(idConteneur, items, construireCarte, messageVide
     let zone = document.getElementById(idConteneur);
 
     if(!zone) return;
+
+    garantirEnteteDepliable(idConteneur);
+    majNombreSection(idConteneur, items ? items.length : 0);
 
     if(!items || items.length === 0){
         zone.innerHTML = messageVide || "Aucune offre pour le moment.";
