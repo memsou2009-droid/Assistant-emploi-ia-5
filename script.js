@@ -505,6 +505,37 @@ function enregistrerFormation(){
 
     localStorage.setItem("formationTemp",formation);
 
+    demanderNiveauEtudes();
+
+}
+
+function demanderNiveauEtudes(){
+
+    document.getElementById("messageAssistant").innerHTML =
+    "Quel est votre niveau d'études ?<br><small>Les offres qui demandent un diplôme plus élevé seront masquées, pour ne pas vous faire défiler pour rien.</small>";
+
+    document.getElementById("actionsAssistant").innerHTML = `
+
+    <button onclick="enregistrerNiveauEtudes(1)">Sans diplôme / Bac</button>
+
+    <button onclick="enregistrerNiveauEtudes(2)">Bac+2 / Bac+3 (BTS, DUT, Licence)</button>
+
+    <button onclick="enregistrerNiveauEtudes(3)">Bac+4 et plus (Master, Ingénieur)</button>
+
+    `;
+
+}
+
+function enregistrerNiveauEtudes(niveau){
+
+    localStorage.setItem("niveauTemp", String(niveau));
+    poserQuestionExperience();
+
+}
+
+function poserQuestionExperience(){
+
+
 
     document.getElementById("messageAssistant").innerHTML =
     "Avez-vous une expérience professionnelle ?";
@@ -579,6 +610,8 @@ metier: localStorage.getItem("metierTemp"),
 competence: localStorage.getItem("competenceTemp"),
 
 formation: localStorage.getItem("formationTemp"),
+
+niveau: Number(localStorage.getItem("niveauTemp")) || null,
 
 experience:
 localStorage.getItem("experienceTemp") || 
@@ -706,6 +739,7 @@ function afficherProfilIA(){
         <p>💼 ${profil.metier}</p>
         <p>🛠 ${profil.competence}</p>
         <p>🎓 ${profil.formation}</p>
+        ${niveauEtudesProfil(profil) ? `<p>📚 Niveau : ${NIVEAUX_ETUDES[niveauEtudesProfil(profil)]}</p>` : ""}
         <p>💻 ${profil.experience}</p>
         <p>🌍 ${profil.langues}</p>
         <p>🎯 ${profil.loisirs}</p>
@@ -771,6 +805,19 @@ function modifierProfilFormulaire(){
     <label>Formation</label>
     <input id="modifFormation" value="${profil.formation || ''}">
 
+    <label>Niveau d'études</label>
+    <select id="modifNiveau">
+        <option value="0" ${!Number(profil.niveau) ? "selected" : ""}>Automatique (d'après ma formation)</option>
+        <option value="1" ${profil.niveau == 1 ? "selected" : ""}>${NIVEAUX_ETUDES[1]}</option>
+        <option value="2" ${profil.niveau == 2 ? "selected" : ""}>${NIVEAUX_ETUDES[2]}</option>
+        <option value="3" ${profil.niveau == 3 ? "selected" : ""}>${NIVEAUX_ETUDES[3]}</option>
+    </select>
+
+    <label>
+        <input type="checkbox" id="modifFiltreNiveau" ${filtreNiveauActif() ? "checked" : ""}>
+        Masquer les offres qui demandent un diplôme supérieur au mien
+    </label>
+
     <label>Expérience</label>
     <input id="modifExperience" value="${profil.experience || ''}">
 
@@ -815,6 +862,8 @@ async function enregistrerModificationsProfil(){
     profil.metier = champ("modifMetier");
     profil.competence = champ("modifCompetence");
     profil.formation = champ("modifFormation");
+    profil.niveau = Number(document.getElementById("modifNiveau").value) || null;
+    localStorage.setItem("filtreNiveau", document.getElementById("modifFiltreNiveau").checked ? "on" : "off");
     profil.experience = champ("modifExperience");
     profil.langues = champ("modifLangues");
     profil.loisirs = champ("modifLoisirs");
@@ -864,6 +913,7 @@ function effacerProfilIA(){
     localStorage.removeItem("metierTemp");
     localStorage.removeItem("competenceTemp");
     localStorage.removeItem("formationTemp");
+    localStorage.removeItem("niveauTemp");
     localStorage.removeItem("experienceTemp");
     localStorage.removeItem("languesTemp");
     localStorage.removeItem("loisirsTemp");
@@ -1032,6 +1082,52 @@ async function rechercherOffresViaWorker(profil){
 // partagée entre le circuit Worker et le circuit de secours.
 // Durée de validité d'une offre dynamique (récupérée via API) avant
 // archivage automatique.
+// 🎓 Détecte le niveau de diplôme demandé dans un texte d'offre.
+// 0 = non précisé, 1 = sans diplôme / Bac, 2 = Bac+2 / Bac+3, 3 = Bac+4 et plus.
+// Si plusieurs niveaux sont cités (« Licence ou Master »), on retient le plus
+// bas pour ne pas masquer une offre à tort (sauf plusHaut = true).
+function detecterNiveauDiplome(texte, plusHaut) {
+  const t = (texte || "").toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
+  if (!t) return 0;
+  const niveaux = [];
+  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|ph\.?d\b|doctorat|doctorate|bac\s*\+\s*[4-8]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(3);
+  if (/\b(bachelor|b\.?sc\b|bts\b|dut\b|dts\b|bac\s*\+\s*[23]\b|associate'?s?\s+degree|technicien\s+specialise|university degree|college degree|diplome universitaire)/.test(t)
+      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(2);
+  if (/\b(sans diplome|no degree|no formal education|bepc|niveau bac\b|baccalaureat|high school|ged\b|secondary school)/.test(t)
+      || /\bbac\b(?!\s*\+)/.test(t)) niveaux.push(1);
+  // Formule générique (« degree required ») : seulement si aucun diplôme précis n'est cité.
+  if (!niveaux.length && /\b(degree\s+(in|required|is required)|undergraduate)/.test(t)) niveaux.push(2);
+  if (!niveaux.length) return 0;
+  return plusHaut ? Math.max(...niveaux) : Math.min(...niveaux);
+}
+
+const NIVEAUX_ETUDES = {
+  1: "Sans diplôme / Bac",
+  2: "Bac+2 / Bac+3 (BTS, DUT, Licence)",
+  3: "Bac+4 et plus (Master, Ingénieur)"
+};
+
+// Niveau du profil : celui choisi par l'utilisateur, sinon deviné d'après le
+// texte de sa formation. 0 = inconnu (aucun filtre appliqué).
+function niveauEtudesProfil(profil){
+  if(!profil) return 0;
+  let choisi = Number(profil.niveau);
+  if(choisi >= 1 && choisi <= 3) return choisi;
+  return detecterNiveauDiplome(profil.formation, true);
+}
+
+function filtreNiveauActif(){
+  return localStorage.getItem("filtreNiveau") !== "off";
+}
+
+// Une offre est visible si son niveau est inconnu ou inférieur/égal au profil.
+function offreAccessible(offre, niveauProfil){
+  let niveauOffre = Number(offre.niveau) ||
+    detecterNiveauDiplome((offre.metier || "") + " " + (offre.tags || ""));
+  return !niveauOffre || niveauOffre <= niveauProfil;
+}
+
 const DUREE_VALIDITE_OFFRE_MS = 14 * 24 * 60 * 60 * 1000; // 2 semaines
 
 async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil){
@@ -1148,6 +1244,18 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
         .filter(o => /guin/i.test((o.source || "") + " " + (o.lieu || "")))
         .forEach(o => { if(!dejaRetenues.has(o)) filtrees.push(o); });
 
+    // 🎓 On masque les offres qui demandent un diplôme supérieur à celui du
+    // profil (les offres sans niveau précisé restent visibles).
+    let niveauProfil = niveauEtudesProfil(profil);
+    let filtrerParNiveau = niveauProfil > 0 && filtreNiveauActif();
+    let nombreMasquees = 0;
+    if(filtrerParNiveau){
+        let avantFiltreNiveau = filtrees.length;
+        filtrees = filtrees.filter(o => offreAccessible(o, niveauProfil));
+        nombreMasquees = avantFiltreNiveau - filtrees.length;
+        console.log("[Pipeline] Filtre niveau d'études (" + niveauProfil + ") — masquées :", nombreMasquees);
+    }
+
     // 🕑 On recharge les offres dynamiques (issues des API) trouvées lors
     // des recherches précédentes et persistées dans localStorage, pour ne
     // pas les perdre en rechargeant la page — puis on archive (retire)
@@ -1167,7 +1275,9 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     // 🔁 Base propre : offres Guinée statiques (permanentes, ne s'archivent
     // jamais) + offres dynamiques encore valides, reclassées "anciennes".
     offres = JSON.parse(JSON.stringify(offresGuinee)).concat(
-        offresEncoreValides.map(o => Object.assign({}, o, { nouvelle:false }))
+        offresEncoreValides
+            .filter(o => !filtrerParNiveau || offreAccessible(o, niveauProfil))
+            .map(o => Object.assign({}, o, { nouvelle:false }))
     );
 
     let idSuivant = Math.max(0, ...offres.map(o => o.id)) + 1;
@@ -1232,6 +1342,7 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
         (nombreArchivees ? `<br>🗄️ ${nombreArchivees} offre(s) de plus de 2 semaines ont été archivées automatiquement.` : ``) +
         `<br><br>`
     ) +
+    (nombreMasquees ? `🎓 ${nombreMasquees} offre(s) masquée(s) car elles demandent un diplôme supérieur au vôtre.<br><br>` : ``) +
     `📋 Détail par source :<br>${ligneDiagnostic}<br><br>Analyse en cours...`;
 
     if(nouvellesOffres > 0){
