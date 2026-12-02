@@ -42,12 +42,33 @@ const OFFRES_GUINEE = [
 ];
 
 // Détecte une adresse email dans un texte ; sinon renvoie l'URL par défaut.
+// 🎓 Détecte le niveau de diplôme demandé dans un texte d'offre.
+// 0 = non précisé, 1 = sans diplôme / Bac, 2 = Bac+2 / Bac+3, 3 = Bac+4 et plus.
+// Si plusieurs niveaux sont cités (« Licence ou Master »), on retient le plus
+// bas pour ne pas masquer une offre à tort (sauf plusHaut = true).
+function detecterNiveauDiplome(texte, plusHaut) {
+  const t = (texte || "").toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
+  if (!t) return 0;
+  const niveaux = [];
+  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|ph\.?d\b|doctorat|doctorate|bac\s*\+\s*[4-8]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(3);
+  if (/\b(bachelor|b\.?sc\b|bts\b|dut\b|dts\b|bac\s*\+\s*[23]\b|associate'?s?\s+degree|technicien\s+specialise|university degree|college degree|diplome universitaire)/.test(t)
+      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(2);
+  if (/\b(sans diplome|no degree|no formal education|bepc|niveau bac\b|baccalaureat|high school|ged\b|secondary school)/.test(t)
+      || /\bbac\b(?!\s*\+)/.test(t)) niveaux.push(1);
+  // Formule générique (« degree required ») : seulement si aucun diplôme précis n'est cité.
+  if (!niveaux.length && /\b(degree\s+(in|required|is required)|undergraduate)/.test(t)) niveaux.push(2);
+  if (!niveaux.length) return 0;
+  return plusHaut ? Math.max(...niveaux) : Math.min(...niveaux);
+}
+
 function detecterModeEnvoi(texte, urlParDefaut) {
+  const niveau = detecterNiveauDiplome(texte);
   if (texte) {
     const trouve = texte.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-    if (trouve) return { mode: "email", contact: trouve[0] };
+    if (trouve) return { mode: "email", contact: trouve[0], niveau };
   }
-  return { mode: "site", contact: urlParDefaut };
+  return { mode: "site", contact: urlParDefaut, niveau };
 }
 
 function dedupliquer(offres) {
@@ -71,13 +92,13 @@ async function recupererArbeitnow() {
   }
   const data = await res.json();
   return (data.data || []).map((job) => {
-    const { mode, contact } = detecterModeEnvoi(job.description, job.url);
+    const { mode, contact, niveau } = detecterModeEnvoi(job.description, job.url);
     return {
       metier: job.title,
       entreprise: job.company_name,
       lieu: job.location || (job.remote ? "Télétravail" : "Non précisé"),
       remote: !!job.remote,
-      mode, contact,
+      mode, contact, niveau,
       documents: ["CV", "Lettre de motivation"],
       source: "Arbeitnow",
       tags: (job.tags || []).join(" "),
@@ -105,13 +126,13 @@ async function recupererRemoteOK() {
     .filter((job) => job.id && job.position)
     .map((job) => {
       const urlOffre = job.url || "https://remoteok.com/remote-jobs/" + job.id;
-      const { mode, contact } = detecterModeEnvoi(job.description, urlOffre);
+      const { mode, contact, niveau } = detecterModeEnvoi(job.description, urlOffre);
       return {
         metier: job.position,
         entreprise: job.company,
         lieu: job.location || "Télétravail",
         remote: true,
-        mode, contact,
+        mode, contact, niveau,
         documents: ["CV", "Lettre de motivation"],
         source: "RemoteOK",
         tags: (job.tags || []).join(" "),
@@ -128,13 +149,13 @@ async function recupererJobicy() {
   }
   const data = await res.json();
   return (data.jobs || []).map((job) => {
-    const { mode, contact } = detecterModeEnvoi(job.jobDescription, job.url);
+    const { mode, contact, niveau } = detecterModeEnvoi(job.jobDescription, job.url);
     return {
       metier: job.jobTitle,
       entreprise: job.companyName,
       lieu: job.jobGeo || "Télétravail",
       remote: true,
-      mode, contact,
+      mode, contact, niveau,
       documents: ["CV", "Lettre de motivation"],
       source: "Jobicy",
       tags: (job.jobIndustry || "") + " " + (job.jobExcerpt || ""),
@@ -144,13 +165,13 @@ async function recupererJobicy() {
 
 function recupererGuinee() {
   return OFFRES_GUINEE.map((job) => {
-    const { mode, contact } = detecterModeEnvoi(job.description, job.contact);
+    const { mode, contact, niveau } = detecterModeEnvoi(job.description, job.contact);
     return {
       metier: job.metier,
       entreprise: job.entreprise,
       lieu: job.lieu || "Guinée",
       remote: false,
-      mode, contact,
+      mode, contact, niveau,
       documents: ["CV", "Lettre de motivation"],
       source: "EmploiGuinée",
       tags: (job.description || "").toLowerCase(),
@@ -279,13 +300,13 @@ async function recupererHimalayas() {
   const data = await res.json();
   return (data.jobs || []).map((job) => {
     const urlOffre = job.applicationLink || job.url || "https://himalayas.app/jobs";
-    const { mode, contact } = detecterModeEnvoi(job.description, urlOffre);
+    const { mode, contact, niveau } = detecterModeEnvoi(job.description, urlOffre);
     return {
       metier: job.title,
       entreprise: job.companyName || "Non précisé",
       lieu: enTexte(job.locationRestrictions) || "Télétravail",
       remote: true,
-      mode, contact,
+      mode, contact, niveau,
       documents: ["CV", "Lettre de motivation"],
       source: "Himalayas",
       tags: enTexte(job.categories) + " " + (job.excerpt || ""),
@@ -299,14 +320,14 @@ async function recupererTheMuse() {
   const data = await res.json();
   return (data.results || []).map((job) => {
     const urlOffre = (job.refs && job.refs.landing_page) || "https://www.themuse.com/jobs";
-    const { mode, contact } = detecterModeEnvoi(job.contents, urlOffre);
+    const { mode, contact, niveau } = detecterModeEnvoi(job.contents, urlOffre);
     const lieu = enTexte(job.locations) || "Non précisé";
     return {
       metier: job.name,
       entreprise: (job.company && job.company.name) || "Non précisé",
       lieu,
       remote: /flexible|remote/i.test(lieu),
-      mode, contact,
+      mode, contact, niveau,
       documents: ["CV", "Lettre de motivation"],
       source: "The Muse",
       tags: enTexte(job.categories) + " " + enTexte(job.levels),
@@ -329,13 +350,13 @@ async function recupererJsonGenerique(nom, url, lieuParDefaut, remote) {
   const offres = liste.map((job) => {
     const metier = job.title || job.position || job.job_title || job.name || job.jobTitle;
     const urlOffre = job.url || job.link || job.apply_url || job.applyUrl || job.applicationLink || job.job_url || url;
-    const { mode, contact } = detecterModeEnvoi(job.description || job.snippet, urlOffre);
+    const { mode, contact, niveau } = detecterModeEnvoi(job.description || job.snippet, urlOffre);
     return {
       metier,
       entreprise: enTexte(job.company_name || job.company || job.companyName || job.employer || job.organization) || "Non précisé",
       lieu: enTexte(job.location || job.country || job.city || job.jobGeo) || lieuParDefaut,
       remote: remote || /remote|télétravail/i.test(enTexte(job.location)),
-      mode, contact,
+      mode, contact, niveau,
       documents: ["CV", "Lettre de motivation"],
       source: nom,
       tags: enTexte(job.tags || job.category || job.categories || job.skills) + " " + (job.description || "").slice(0, 200),
