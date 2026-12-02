@@ -507,17 +507,25 @@ function enregistrerFormation(){
 function demanderNiveauEtudes(){
 
     document.getElementById("messageAssistant").innerHTML =
-    "Quel est votre niveau d'études ?<br><small>Les offres qui demandent un diplôme plus élevé seront masquées, pour ne pas vous faire défiler pour rien.</small>";
+    "Quel est votre niveau d'études ?<br><small>Aucune offre exigeant un diplôme supérieur au vôtre ne sera affichée.</small>";
 
     document.getElementById("actionsAssistant").innerHTML = `
 
-    <button onclick="enregistrerNiveauEtudes(1)">Sans diplôme / Bac</button>
+    <button onclick="enregistrerNiveauEtudes(1)">Aucun diplôme / niveau primaire</button>
 
-    <button onclick="enregistrerNiveauEtudes(2)">Bac+2 (BTS, DUT, DTS)</button>
+    <button onclick="enregistrerNiveauEtudes(2)">Collège (BEPC)</button>
 
-    <button onclick="enregistrerNiveauEtudes(3)">Licence (Bac+3)</button>
+    <button onclick="enregistrerNiveauEtudes(3)">Lycée (Baccalauréat)</button>
 
-    <button onclick="enregistrerNiveauEtudes(4)">Master et plus (Bac+4/5, Ingénieur)</button>
+    <button onclick="enregistrerNiveauEtudes(4)">Bac+2 (BTS, DUT)</button>
+
+    <button onclick="enregistrerNiveauEtudes(5)">Bac+3 (Licence)</button>
+
+    <button onclick="enregistrerNiveauEtudes(6)">Bac+5 (Master, Ingénieur)</button>
+
+    <button onclick="enregistrerNiveauEtudes(7)">Doctorat</button>
+
+    <button onclick="enregistrerNiveauEtudes(8)">Formation professionnelle ou technique</button>
 
     `;
 
@@ -526,6 +534,45 @@ function demanderNiveauEtudes(){
 function enregistrerNiveauEtudes(niveau){
 
     localStorage.setItem("niveauTemp", String(niveau));
+    demanderPays();
+
+}
+
+function demanderPays(){
+
+    document.getElementById("messageAssistant").innerHTML = "Dans quel pays résidez-vous ?";
+
+    document.getElementById("actionsAssistant").innerHTML = `
+    <input id="reponseIA" value="Guinée" placeholder="Exemple : Guinée">
+    <button onclick="enregistrerPays()">Continuer ➡️</button>
+    `;
+
+}
+
+function enregistrerPays(){
+
+    let pays = (document.getElementById("reponseIA").value || "").trim() || "Guinée";
+    localStorage.setItem("paysTemp", pays);
+    demanderPreferenceTravail();
+
+}
+
+function demanderPreferenceTravail(){
+
+    document.getElementById("messageAssistant").innerHTML = "Quel mode de travail préférez-vous ?";
+
+    document.getElementById("actionsAssistant").innerHTML = `
+    <button onclick="enregistrerPreferenceTravail('presentiel')">🏢 Présentiel</button>
+    <button onclick="enregistrerPreferenceTravail('distance')">🌍 À distance</button>
+    <button onclick="enregistrerPreferenceTravail('hybride')">🔀 Hybride</button>
+    <button onclick="enregistrerPreferenceTravail('')">Peu importe</button>
+    `;
+
+}
+
+function enregistrerPreferenceTravail(preference){
+
+    localStorage.setItem("preferenceTemp", preference);
     poserQuestionExperience();
 
 }
@@ -610,7 +657,11 @@ formation: localStorage.getItem("formationTemp"),
 
 niveau: Number(localStorage.getItem("niveauTemp")) || null,
 
-niveauV: 2,
+niveauV: 3,
+
+pays: localStorage.getItem("paysTemp") || "Guinée",
+
+preference: localStorage.getItem("preferenceTemp") || "",
 
 experience:
 localStorage.getItem("experienceTemp") || 
@@ -738,7 +789,9 @@ function afficherProfilIA(){
         <p>💼 ${profil.metier}</p>
         <p>🛠 ${profil.competence}</p>
         <p>🎓 ${profil.formation}</p>
-        ${niveauEtudesProfil(profil) ? `<p>📚 Niveau : ${NIVEAUX_ETUDES[niveauEtudesProfil(profil)]}</p>` : ""}
+        ${libelleNiveauProfil(profil) ? `<p>📚 Niveau : ${libelleNiveauProfil(profil)}</p>` : ""}
+        ${profil.pays ? `<p>🌍 Pays : ${profil.pays}</p>` : ""}
+        ${profil.preference ? `<p>🧭 Préférence : ${{ distance: "À distance", presentiel: "Présentiel", hybride: "Hybride" }[profil.preference] || ""}</p>` : ""}
         <p>💻 ${profil.experience}</p>
         <p>🌍 ${profil.langues}</p>
         <p>🎯 ${profil.loisirs}</p>
@@ -811,12 +864,22 @@ function modifierProfilFormulaire(){
         <option value="2" ${niveauChoisiProfil(profil) === 2 ? "selected" : ""}>${NIVEAUX_ETUDES[2]}</option>
         <option value="3" ${niveauChoisiProfil(profil) === 3 ? "selected" : ""}>${NIVEAUX_ETUDES[3]}</option>
         <option value="4" ${niveauChoisiProfil(profil) === 4 ? "selected" : ""}>${NIVEAUX_ETUDES[4]}</option>
+        <option value="5" ${niveauChoisiProfil(profil) === 5 ? "selected" : ""}>${NIVEAUX_ETUDES[5]}</option>
+        <option value="6" ${niveauChoisiProfil(profil) === 6 ? "selected" : ""}>${NIVEAUX_ETUDES[6]}</option>
+        <option value="7" ${niveauChoisiProfil(profil) === 7 ? "selected" : ""}>${NIVEAUX_ETUDES[7]}</option>
+        <option value="8" ${niveauChoisiProfil(profil) === 8 ? "selected" : ""}>${NIVEAUX_ETUDES[8]}</option>
     </select>
 
-    <label>
-        <input type="checkbox" id="modifFiltreNiveau" ${filtreNiveauActif() ? "checked" : ""}>
-        Masquer les offres qui demandent un diplôme supérieur au mien
-    </label>
+    <label>Pays de résidence</label>
+    <input id="modifPays" value="${profil.pays || 'Guinée'}">
+
+    <label>Mode de travail préféré</label>
+    <select id="modifPreference">
+        <option value="" ${!profil.preference ? "selected" : ""}>Peu importe</option>
+        <option value="presentiel" ${profil.preference === "presentiel" ? "selected" : ""}>Présentiel</option>
+        <option value="distance" ${profil.preference === "distance" ? "selected" : ""}>À distance</option>
+        <option value="hybride" ${profil.preference === "hybride" ? "selected" : ""}>Hybride</option>
+    </select>
 
     <label>Expérience</label>
     <input id="modifExperience" value="${profil.experience || ''}">
@@ -863,8 +926,10 @@ async function enregistrerModificationsProfil(){
     profil.competence = champ("modifCompetence");
     profil.formation = champ("modifFormation");
     profil.niveau = Number(document.getElementById("modifNiveau").value) || null;
-    profil.niveauV = 2;
-    localStorage.setItem("filtreNiveau", document.getElementById("modifFiltreNiveau").checked ? "on" : "off");
+    profil.niveauV = 3;
+    profil.pays = champ("modifPays") || "Guinée";
+    profil.preference = document.getElementById("modifPreference").value;
+    localStorage.removeItem("elargirRecherche");
     profil.experience = champ("modifExperience");
     profil.langues = champ("modifLangues");
     profil.loisirs = champ("modifLoisirs");
@@ -915,6 +980,8 @@ function effacerProfilIA(){
     localStorage.removeItem("competenceTemp");
     localStorage.removeItem("formationTemp");
     localStorage.removeItem("niveauTemp");
+    localStorage.removeItem("paysTemp");
+    localStorage.removeItem("preferenceTemp");
     localStorage.removeItem("experienceTemp");
     localStorage.removeItem("languesTemp");
     localStorage.removeItem("loisirsTemp");
@@ -1084,55 +1151,92 @@ async function rechercherOffresViaWorker(profil){
 // Durée de validité d'une offre dynamique (récupérée via API) avant
 // archivage automatique.
 // 🎓 Détecte le niveau de diplôme demandé dans un texte d'offre.
-// 0 = non précisé, 1 = sans diplôme / Bac, 2 = Bac+2 (BTS, DUT, DTS),
-// 3 = Licence (Bac+3), 4 = Master et plus (Bac+4/5, Ingénieur, Doctorat).
-// Si plusieurs niveaux sont cités (« BTS ou Licence »), on retient le plus
-// bas pour ne pas masquer une offre à tort (sauf plusHaut = true).
+// 0 = non précisé, 1 = aucun diplôme / primaire, 2 = BEPC, 3 = Bac,
+// 4 = Bac+2 (BTS, DUT), 5 = Bac+3 (Licence), 6 = Bac+4/5 (Master, Ingénieur),
+// 7 = Doctorat. Si plusieurs niveaux sont cités (« BTS ou Licence »), on
+// retient le plus bas (l'employeur accepte explicitement le plus bas). Le niveau
+// n'est JAMAIS relevé ni abaissé à cause de l'expérience professionnelle.
 function detecterNiveauDiplome(texte, plusHaut) {
-  const t = (texte || "").toLowerCase().normalize("NFD")
+  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
-  if (!t) return 0;
+  if (!t.trim()) return 0;
   const niveaux = [];
-  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|ph\.?d\b|doctorat|doctorate|bac\s*\+\s*[4-8]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(4);
+  if (/\b(ph\.?d\b|doctorat|doctorate|bac\s*\+\s*8)/.test(t)) niveaux.push(7);
+  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|bac\s*\+\s*[4-7]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(6);
   if (/\b(bachelor|b\.?sc\b|bac\s*\+\s*3\b)/.test(t)
-      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(3);
-  if (/\b(bts\b|dut\b|dts\b|deug\b|bac\s*\+\s*2\b|associate'?s?\s+degree|technicien\s+specialise|diplome de technicien|higher national diploma|hnd\b)/.test(t)) niveaux.push(2);
-  if (/\b(sans diplome|no degree|no formal education|bepc|niveau bac\b|baccalaureat|high school|ged\b|secondary school)/.test(t)
-      || /\bbac\b(?!\s*\+)/.test(t)) niveaux.push(1);
+      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(5);
+  if (/\b(bts\b|dut\b|dts\b|deug\b|bac\s*\+\s*2\b|associate'?s?\s+degree|technicien\s+specialise|diplome de technicien|higher national diploma|hnd\b)/.test(t)) niveaux.push(4);
+  if (/\b(baccalaureat|high school|ged\b|secondary school|niveau bac\b)/.test(t) || /\bbac\b(?!\s*\+)/.test(t)) niveaux.push(3);
+  if (/\b(bepc|brevet des colleges|middle school)/.test(t)) niveaux.push(2);
+  if (/\b(sans diplome|aucun diplome|no degree|no diploma|no formal education|niveau primaire|primary school|certificat d'etudes primaires)/.test(t)) niveaux.push(1);
   // Formule générique (« degree required ») : seulement si aucun diplôme précis n'est cité.
-  if (!niveaux.length && /\b(degree\s+(in|required|is required)|university degree|college degree|diplome universitaire|undergraduate)/.test(t)) niveaux.push(3);
+  if (!niveaux.length && /\b(degree\s+(in|required|is required)|university degree|college degree|diplome universitaire|undergraduate)/.test(t)) niveaux.push(5);
   if (!niveaux.length) return 0;
   return plusHaut ? Math.max(...niveaux) : Math.min(...niveaux);
 }
 
+// 🌱 Offre ouverte aux débutants / sans diplôme / avec formation sur place.
+function detecterAccessible(texte) {
+  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
+  return /(sans diplome|aucun diplome|no degree|no diploma|diplome non requis|no experience|sans experience|aucune experience|experience non requise|debutants? (?:acceptes?|bienvenus?)|beginners? welcome|entry[- ]level|stagiaire|\bstage\b|internship|\bintern\b|apprenti|apprentice|formation (?:assuree|sur le terrain|en interne|fournie)|on[- ]the[- ]job training|training (?:provided|will be provided)|we will train|will train)/.test(t);
+}
+
+// 🚫 Offre suspecte : frais d'inscription, de candidature, de recrutement,
+// paiement pour postuler ou achat obligatoire d'une formation.
+function detecterFrais(texte) {
+  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
+  return /(frais d'inscription|frais de dossier|frais de recrutement|frais de candidature|frais de formation|payer pour (?:postuler|candidater)|paiement (?:obligatoire|requis|prealable)|registration fee|application fee|recruitment fee|training fee|pay (?:a |an )?(?:small )?(?:fee|deposit)|deposit required|achat (?:obligatoire )?(?:d'une|de la|du) (?:formation|kit)|(?:purchase|buy) (?:a |the )?(?:training|course|starter kit)|western union|moneygram|send (?:us )?(?:money|a payment))/.test(t);
+}
+
+// 💼 Expérience demandée (si l'annonce la précise).
+function extraireExperience(texte) {
+  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
+  const m = t.match(/(\d{1,2})\s*\+?\s*(?:ans?|years?)\s*(?:d'|de |of )?\s*(?:experience|exp\b)/);
+  if (m) return m[1] + " an(s)";
+  if (/(sans experience|aucune experience|experience non requise|no experience|debutants? (?:acceptes?|bienvenus?))/.test(t)) return "Débutant accepté";
+  return "";
+}
+
 const NIVEAUX_ETUDES = {
-  1: "Sans diplôme / Bac",
-  2: "Bac+2 (BTS, DUT, DTS)",
-  3: "Licence (Bac+3)",
-  4: "Master et plus (Bac+4/5, Ingénieur)"
+  1: "Aucun diplôme / niveau primaire",
+  2: "Collège (BEPC)",
+  3: "Lycée (Baccalauréat)",
+  4: "Bac+2 (BTS, DUT)",
+  5: "Bac+3 (Licence)",
+  6: "Bac+5 (Master, Ingénieur)",
+  7: "Doctorat",
+  8: "Formation professionnelle ou technique"
 };
 
-// Niveau choisi par l'utilisateur (0 = automatique). Les anciens profils
-// (avant la séparation BTS / Licence) sont convertis : l'ancien « Bac+2/3 »
-// repasse en automatique, l'ancien « Bac+4 et plus » devient le niveau 4.
+// Niveau choisi par l'utilisateur (0 = automatique), converti depuis les
+// anciennes versions du profil si besoin.
 function niveauChoisiProfil(profil){
   if(!profil) return 0;
   let choisi = Number(profil.niveau) || 0;
-  if(profil.niveauV === 2) return (choisi >= 1 && choisi <= 4) ? choisi : 0;
-  if(choisi === 1) return 1;
-  if(choisi === 3) return 4;
-  return 0;
+  if(profil.niveauV === 3) return (choisi >= 1 && choisi <= 8) ? choisi : 0;
+  if(profil.niveauV === 2) return ({2:4, 3:5, 4:6})[choisi] || 0;
+  return ({3:6})[choisi] || 0;
 }
 
-// Niveau du profil : celui choisi, sinon deviné d'après le texte de la
-// formation. 0 = inconnu (aucun filtre appliqué).
+// Niveau utilisé pour comparer avec les offres (« formation professionnelle »
+// est assimilée au niveau Bac). 0 = inconnu : aucun filtre possible.
 function niveauEtudesProfil(profil){
   if(!profil) return 0;
-  return niveauChoisiProfil(profil) || detecterNiveauDiplome(profil.formation, true);
+  let choisi = niveauChoisiProfil(profil);
+  if(choisi === 8) return 3;
+  return choisi || detecterNiveauDiplome(profil.formation, true);
+}
+
+function libelleNiveauProfil(profil){
+  let choisi = niveauChoisiProfil(profil);
+  return NIVEAUX_ETUDES[choisi || detecterNiveauDiplome(profil && profil.formation, true)] || "";
 }
 
 function filtreNiveauActif(){
-  return localStorage.getItem("filtreNiveau") !== "off";
+  return true; // règle absolue : jamais d'offre exigeant un diplôme supérieur
 }
 
 // Une offre est visible si son niveau est inconnu ou inférieur/égal au profil.
@@ -1140,6 +1244,52 @@ function offreAccessible(offre, niveauProfil){
   let niveauOffre = Number(offre.niveauDiplome) ||
     detecterNiveauDiplome((offre.metier || "") + " " + (offre.tags || ""));
   return !niveauOffre || niveauOffre <= niveauProfil;
+}
+
+function niveauRequisOffre(offre){
+  return Number(offre.niveauDiplome) ||
+    detecterNiveauDiplome((offre.metier || "") + " " + (offre.tags || ""));
+}
+
+function niveauProfilCourant(){
+  try{ return niveauEtudesProfil(JSON.parse(localStorage.getItem("profil"))); }
+  catch(e){ return 0; }
+}
+
+// 📂 Catégorie d'une offre selon son niveau d'études :
+// A = diplôme exigé connu et compatible (résultats confirmés)
+// B = diplôme non précisé → « Niveau d'études à vérifier » (jamais mélangé à A)
+// C = diplôme non précisé mais offre ouverte aux débutants → « Opportunités accessibles »
+function categorieOffre(offre, niveauProfil){
+  if(offre.source === "Ajout manuel") return "A";
+  if(!(niveauProfil > 0)) return "A";
+  if(niveauRequisOffre(offre) > 0) return "A";
+  return offre.accessible ? "C" : "B";
+}
+
+function echapperHtmlOffre(t){
+  return String(t == null ? "" : t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+function garantirSectionOffres(id, titre, aide){
+  if(document.getElementById(id)) return;
+  let ancre = document.getElementById("offresAnciennes");
+  if(!ancre || !ancre.parentNode) return;
+  let bloc = document.createElement("div");
+  bloc.innerHTML = `<h2>${titre}</h2><p><small>${aide}</small></p><div id="${id}"></div>`;
+  ancre.parentNode.insertBefore(bloc, ancre.nextSibling);
+}
+
+function afficherSectionsNiveau(){
+  let np = niveauProfilCourant();
+  garantirSectionOffres("offresAccessibles", "🌱 Opportunités accessibles",
+    "Offres ouvertes aux débutants ou avec formation sur place, sans diplôme précisé.");
+  garantirSectionOffres("offresAVerifier", "🔍 Niveau d'études à vérifier",
+    "Ces offres ne précisent pas le diplôme exigé : lisez l'annonce avant de postuler.");
+  rendreSectionRepliable("offresAVerifier", offres.filter(o => categorieOffre(o, np) === "B"),
+    (o) => construireCarteOffre(o), "Aucune offre à vérifier pour le moment.");
+  rendreSectionRepliable("offresAccessibles", offres.filter(o => categorieOffre(o, np) === "C"),
+    (o) => construireCarteOffre(o), "Aucune opportunité accessible pour le moment.");
 }
 
 // ⏳ Validité d'une offre : si la date limite de dépôt a été retrouvée sur le
@@ -1172,8 +1322,8 @@ function offreCorrespondAuMetier(offre, profil){
 
     // 1) Synonymes connus (un métier de plusieurs mots doit retrouver tous ses groupes)
     let trouveParSynonymes = groupes.length > 1
-        ? groupes.every(g => pointsGroupe(t, g) >= 4)
-        : pointsGroupe(t, groupes[0]) >= 4;
+        ? groupes.every(g => pointsGroupe(t, g) >= 10)
+        : pointsGroupe(t, groupes[0]) >= 10;
     if(trouveParSynonymes) return true;
 
     // 2) Le métier saisi et sa traduction anglaise
@@ -1182,7 +1332,9 @@ function offreCorrespondAuMetier(offre, profil){
     if(TERMES_METIER_PROFIL && TERMES_METIER_PROFIL.metier === metier && TERMES_METIER_PROFIL.anglais){
         termes.push(TERMES_METIER_PROFIL.anglais);
     }
-    let tout = t.titre + " " + t.tags;
+    // Seul le TITRE compte : les mots-clés / résumés d'offres citent trop de
+    // mots sans rapport avec le poste (« back office » dans un poste d'ingénieur).
+    let tout = t.titre;
 
     return termes.some(terme => {
         let n = normaliserTexte(terme).trim();
@@ -1213,7 +1365,7 @@ function retenirOffresDuProfil(profil){
 
     offres = offres.filter(o =>
         o.source === "Ajout manuel" ||
-        (pertinents.has(o.id) && (!filtrerParNiveau || offreAccessible(o, niveauProfil)))
+        (pertinents.has(o.id) && !o.frais && (!filtrerParNiveau || offreAccessible(o, niveauProfil)))
     );
 
     try{
@@ -1738,7 +1890,7 @@ score = Math.min(100, score + 10);
 
 // 🎯 Personnalisation stricte : l'offre doit correspondre au MÉTIER recherché
 // (synonymes FR/EN, traduction anglaise, quel que soit le métier du profil)
-// dans son titre ou ses mots-clés. La
+// dans son TITRE. La
 // formation ou une compétence seule ne suffit plus, sinon « Data analyst »,
 // « Sales Development » ou les offres « entry level » remontaient à tort.
 let correspondMetier = offreCorrespondAuMetier(offre, profil);
@@ -1908,6 +2060,22 @@ function construireCarteOffre(offre, score){
         }
     }
 
+    let niveauReq = niveauRequisOffre(offre);
+    let datePub = "";
+    if(offre.datePublication){
+        let d = new Date(offre.datePublication);
+        if(!isNaN(d.getTime())) datePub = d.toLocaleDateString("fr-FR", { day:"numeric", month:"long", year:"numeric", timeZone:"UTC" });
+    }
+    let detailsOffre = [
+        niveauReq ? `<p>🎓 Niveau demandé : ${NIVEAUX_ETUDES[niveauReq] || ""}</p>` : `<p>🎓 Niveau d'études : non précisé</p>`,
+        offre.experience ? `<p>💼 Expérience : ${echapperHtmlOffre(offre.experience)}</p>` : "",
+        offre.contrat ? `<p>📄 Contrat : ${echapperHtmlOffre(offre.contrat)}</p>` : "",
+        offre.salaire ? `<p>💰 Salaire : ${echapperHtmlOffre(offre.salaire)}</p>` : "",
+        datePub ? `<p>📅 Publiée le ${datePub}</p>` : "",
+        offre.resume ? `<p><small>${echapperHtmlOffre(offre.resume)}</small></p>` : "",
+        offre.competences ? `<p><small>🛠 ${echapperHtmlOffre(offre.competences)}</small></p>` : ""
+    ].join("");
+
     return `
     <div class="offre" data-offre-id="${offre.id}">
     <h3>${offre.metier} ${badgeNouveau}</h3>
@@ -1917,6 +2085,7 @@ function construireCarteOffre(offre, score){
     ${(typeof score === "number") ? `<p>⭐ Compatibilité : ${score}%</p>` : ""}
     ${offre.source ? `<p>🌐 Source : ${offre.source}</p>` : ""}
     <p><span class="mode-envoi">${offre.mode === "email" ? "📧 Réponse par email" : "🌐 Réponse via site web"}</span></p>
+    ${detailsOffre}
     ${indicationExpiration}
     ${badgeLue}
     <button type="button" class="bouton-lire-offre" style="background:#fff;color:#1565c0;border:2px solid #1565c0;margin-bottom:8px;" onclick="lireOffre(${offre.id})">
@@ -2140,6 +2309,8 @@ function basculerAffichage(idZone, bouton){
 function afficherOffresRecommandees(resultats){
 
     // Une offre nouvelle n'apparaît QUE dans « Nouvelles offres ».
+    let npAff = niveauProfilCourant();
+    resultats = resultats.filter(r => categorieOffre(r.offre, npAff) === "A");
     let toutesRecommandees = resultats;
     resultats = resultats.filter(r => !r.offre.nouvelle);
 
@@ -2177,7 +2348,8 @@ function afficherOffresRecommandees(resultats){
 
 function afficherOffresRemote(){
 
-    let offresRemote = offres.filter(o => o.remote && !o.nouvelle);
+    let npRem = niveauProfilCourant();
+    let offresRemote = offres.filter(o => o.remote && !o.nouvelle && categorieOffre(o, npRem) === "A");
 
     rendreSectionRepliable(
         "offresRemote",
@@ -2202,8 +2374,9 @@ function afficherToutesLesOffres(resultats){
 
     // Toute offre nouvelle (télétravail, recommandée ou autre) est listée ici
     // et UNIQUEMENT ici : elle n'apparaît dans aucune autre section.
-    let nouvelles = offres.filter(o => o.nouvelle);
-    let anciennes = offres.filter(o => !o.nouvelle && !o.remote && !idsRecommandees.has(o.id));
+    let npTous = niveauProfilCourant();
+    let nouvelles = offres.filter(o => o.nouvelle && categorieOffre(o, npTous) === "A");
+    let anciennes = offres.filter(o => !o.nouvelle && !o.remote && !idsRecommandees.has(o.id) && categorieOffre(o, npTous) === "A");
 
     rendreSectionRepliable(
         "offresNouvelles",
@@ -2218,6 +2391,8 @@ function afficherToutesLesOffres(resultats){
         (o) => construireCarteOffre(o),
         "Aucune autre offre disponible pour le moment."
     );
+
+    afficherSectionsNiveau();
 
 }
 
