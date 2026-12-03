@@ -1,0 +1,3 @@
+Optionnel (meilleure recherche) : dans Cloudflare > Workers > assistantemploi > Settings > Variables,
+ajoute un secret BRAVE_API_KEY (clé gratuite sur api.search.brave.com). Sans clé, le Worker utilise DuckDuckGo.
+Le binding [ai] binding = "AI" doit rester dans wrangler.toml.
