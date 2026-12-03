@@ -8,6 +8,7 @@
 //   POST /api/letter  -> génère le HTML de la lettre de motivation
 //   POST /api/translate -> traduit un ou plusieurs textes
 //   POST /api/doc-text  -> extrait le texte d'un ancien fichier Word (.doc)
+//   POST /api/deep-search -> recherche web approfondie + extraction par IA
 //   POST /api/score   -> calcule le score de pertinence de chaque offre
 //                        par rapport au profil (algorithme de recommandation,
 //                        volontairement gardé côté serveur plutôt que dans
@@ -43,53 +44,25 @@ const OFFRES_GUINEE = [
 
 // Détecte une adresse email dans un texte ; sinon renvoie l'URL par défaut.
 // 🎓 Détecte le niveau de diplôme demandé dans un texte d'offre.
-// 0 = non précisé, 1 = aucun diplôme / primaire, 2 = BEPC, 3 = Bac,
-// 4 = Bac+2 (BTS, DUT), 5 = Bac+3 (Licence), 6 = Bac+4/5 (Master, Ingénieur),
-// 7 = Doctorat. Si plusieurs niveaux sont cités (« BTS ou Licence »), on
-// retient le plus bas (l'employeur accepte explicitement le plus bas). Le niveau
-// n'est JAMAIS relevé ni abaissé à cause de l'expérience professionnelle.
+// 0 = non précisé, 1 = sans diplôme / Bac, 2 = Bac+2 (BTS, DUT, DTS),
+// 3 = Licence (Bac+3), 4 = Master et plus (Bac+4/5, Ingénieur, Doctorat).
+// Si plusieurs niveaux sont cités (« BTS ou Licence »), on retient le plus
+// bas pour ne pas masquer une offre à tort (sauf plusHaut = true).
 function detecterNiveauDiplome(texte, plusHaut) {
-  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
+  const t = (texte || "").toLowerCase().normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
-  if (!t.trim()) return 0;
+  if (!t) return 0;
   const niveaux = [];
-  if (/\b(ph\.?d\b|doctorat|doctorate|bac\s*\+\s*8)/.test(t)) niveaux.push(7);
-  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|bac\s*\+\s*[4-7]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(6);
+  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|ph\.?d\b|doctorat|doctorate|bac\s*\+\s*[4-8]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(4);
   if (/\b(bachelor|b\.?sc\b|bac\s*\+\s*3\b)/.test(t)
-      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(5);
-  if (/\b(bts\b|dut\b|dts\b|deug\b|bac\s*\+\s*2\b|associate'?s?\s+degree|technicien\s+specialise|diplome de technicien|higher national diploma|hnd\b)/.test(t)) niveaux.push(4);
-  if (/\b(baccalaureat|high school|ged\b|secondary school|niveau bac\b)/.test(t) || /\bbac\b(?!\s*\+)/.test(t)) niveaux.push(3);
-  if (/\b(bepc|brevet des colleges|middle school)/.test(t)) niveaux.push(2);
-  if (/\b(sans diplome|aucun diplome|no degree|no diploma|no formal education|niveau primaire|primary school|certificat d'etudes primaires)/.test(t)) niveaux.push(1);
+      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(3);
+  if (/\b(bts\b|dut\b|dts\b|deug\b|bac\s*\+\s*2\b|associate'?s?\s+degree|technicien\s+specialise|diplome de technicien|higher national diploma|hnd\b)/.test(t)) niveaux.push(2);
+  if (/\b(sans diplome|no degree|no formal education|bepc|niveau bac\b|baccalaureat|high school|ged\b|secondary school)/.test(t)
+      || /\bbac\b(?!\s*\+)/.test(t)) niveaux.push(1);
   // Formule générique (« degree required ») : seulement si aucun diplôme précis n'est cité.
-  if (!niveaux.length && /\b(degree\s+(in|required|is required)|university degree|college degree|diplome universitaire|undergraduate)/.test(t)) niveaux.push(5);
+  if (!niveaux.length && /\b(degree\s+(in|required|is required)|university degree|college degree|diplome universitaire|undergraduate)/.test(t)) niveaux.push(3);
   if (!niveaux.length) return 0;
   return plusHaut ? Math.max(...niveaux) : Math.min(...niveaux);
-}
-
-// 🌱 Offre ouverte aux débutants / sans diplôme / avec formation sur place.
-function detecterAccessible(texte) {
-  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
-  return /(sans diplome|aucun diplome|no degree|no diploma|diplome non requis|no experience|sans experience|aucune experience|experience non requise|debutants? (?:acceptes?|bienvenus?)|beginners? welcome|entry[- ]level|stagiaire|\bstage\b|internship|\bintern\b|apprenti|apprentice|formation (?:assuree|sur le terrain|en interne|fournie)|on[- ]the[- ]job training|training (?:provided|will be provided)|we will train|will train)/.test(t);
-}
-
-// 🚫 Offre suspecte : frais d'inscription, de candidature, de recrutement,
-// paiement pour postuler ou achat obligatoire d'une formation.
-function detecterFrais(texte) {
-  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
-  return /(frais d'inscription|frais de dossier|frais de recrutement|frais de candidature|frais de formation|payer pour (?:postuler|candidater)|paiement (?:obligatoire|requis|prealable)|registration fee|application fee|recruitment fee|training fee|pay (?:a |an )?(?:small )?(?:fee|deposit)|deposit required|achat (?:obligatoire )?(?:d'une|de la|du) (?:formation|kit)|(?:purchase|buy) (?:a |the )?(?:training|course|starter kit)|western union|moneygram|send (?:us )?(?:money|a payment))/.test(t);
-}
-
-// 💼 Expérience demandée (si l'annonce la précise).
-function extraireExperience(texte) {
-  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
-  const m = t.match(/(\d{1,2})\s*\+?\s*(?:ans?|years?)\s*(?:d'|de |of )?\s*(?:experience|exp\b)/);
-  if (m) return m[1] + " an(s)";
-  if (/(sans experience|aucune experience|experience non requise|no experience|debutants? (?:acceptes?|bienvenus?))/.test(t)) return "Débutant accepté";
-  return "";
 }
 
 // 📅 Cherche la date limite de dépôt des dossiers dans le texte de l'offre.
@@ -134,42 +107,14 @@ function dateIso(v) {
   return d.toISOString().slice(0, 10);
 }
 
-
-// 📋 Informations complémentaires affichées sur la carte (uniquement si la
-// source les fournit : rien n'est inventé).
-function enrichirOffre(job, texte) {
-  if (!job) return {};
-  const nettoyer = (h) => String(h || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-  const resume = nettoyer(texte || job.excerpt || job.jobExcerpt || job.snippet || "").slice(0, 280);
-  const contrat = enTexte(job.job_types || job.jobType || job.employmentType || job.contract_type || "");
-  const nb = (v) => (Number(v) > 0 ? Number(v) : 0);
-  const min = nb(job.salary_min || job.minSalary || job.salaryMin);
-  const max = nb(job.salary_max || job.maxSalary || job.salaryMax);
-  const devise = job.salaryCurrency || job.currency || "";
-  let salaire = "";
-  if (min || max) salaire = (min && max ? min + " – " + max : (min || max)) + (devise ? " " + devise : "");
-  const datePublication = dateIso(job.created_at || job.date || job.pubDate || job.publication_date || job.published_at || job.datePosted);
-  const competences = Array.isArray(job.tags) ? job.tags.filter((x) => typeof x === "string").slice(0, 8).join(", ") : "";
-  return { resume, contrat, salaire, datePublication, competences };
-}
-
-function detecterModeEnvoi(texte, urlParDefaut, job) {
-  const titre = job ? (job.title || job.position || job.jobTitle || job.name || job.metier || "") : "";
-  const complet = (texte || "") + " " + titre;
-  const infos = {
-    niveauDiplome: detecterNiveauDiplome(complet),
-    dateLimite: detecterDateLimite(texte),
-    accessible: detecterAccessible(complet),
-    frais: detecterFrais(complet),
-    experience: extraireExperience(complet),
-    ...enrichirOffre(job, texte),
-  };
+function detecterModeEnvoi(texte, urlParDefaut) {
+  const niveauDiplome = detecterNiveauDiplome(texte);
+  const dateLimite = detecterDateLimite(texte);
   if (texte) {
     const trouve = texte.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-    if (trouve) return { mode: "email", contact: trouve[0], ...infos };
+    if (trouve) return { mode: "email", contact: trouve[0], niveauDiplome, dateLimite };
   }
-  return { mode: "site", contact: urlParDefaut, ...infos };
+  return { mode: "site", contact: urlParDefaut, niveauDiplome, dateLimite };
 }
 
 function dedupliquer(offres) {
@@ -193,13 +138,13 @@ async function recupererArbeitnow() {
   }
   const data = await res.json();
   return (data.data || []).map((job) => {
-    const { mode, contact, ...infos } = detecterModeEnvoi(job.description, job.url, job);
+    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.description, job.url);
     return {
       metier: job.title,
       entreprise: job.company_name,
       lieu: job.location || (job.remote ? "Télétravail" : "Non précisé"),
       remote: !!job.remote,
-      mode, contact, ...infos,
+      mode, contact, niveauDiplome, dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: "Arbeitnow",
       tags: (job.tags || []).join(" "),
@@ -227,13 +172,13 @@ async function recupererRemoteOK() {
     .filter((job) => job.id && job.position)
     .map((job) => {
       const urlOffre = job.url || "https://remoteok.com/remote-jobs/" + job.id;
-      const { mode, contact, ...infos } = detecterModeEnvoi(job.description, urlOffre, job);
+      const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.description, urlOffre);
       return {
         metier: job.position,
         entreprise: job.company,
         lieu: job.location || "Télétravail",
         remote: true,
-        mode, contact, ...infos,
+        mode, contact, niveauDiplome, dateLimite,
         documents: ["CV", "Lettre de motivation"],
         source: "RemoteOK",
         tags: (job.tags || []).join(" "),
@@ -250,13 +195,13 @@ async function recupererJobicy() {
   }
   const data = await res.json();
   return (data.jobs || []).map((job) => {
-    const { mode, contact, ...infos } = detecterModeEnvoi(job.jobDescription, job.url, job);
+    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.jobDescription, job.url);
     return {
       metier: job.jobTitle,
       entreprise: job.companyName,
       lieu: job.jobGeo || "Télétravail",
       remote: true,
-      mode, contact, ...infos,
+      mode, contact, niveauDiplome, dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: "Jobicy",
       tags: (job.jobIndustry || "") + " " + (job.jobExcerpt || ""),
@@ -266,13 +211,13 @@ async function recupererJobicy() {
 
 function recupererGuinee() {
   return OFFRES_GUINEE.map((job) => {
-    const { mode, contact, ...infos } = detecterModeEnvoi(job.description, job.contact, job);
+    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.description, job.contact);
     return {
       metier: job.metier,
       entreprise: job.entreprise,
       lieu: job.lieu || "Guinée",
       remote: false,
-      mode, contact, ...infos,
+      mode, contact, niveauDiplome, dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: "EmploiGuinée",
       tags: (job.description || "").toLowerCase(),
@@ -401,13 +346,13 @@ async function recupererHimalayas() {
   const data = await res.json();
   return (data.jobs || []).map((job) => {
     const urlOffre = job.applicationLink || job.url || "https://himalayas.app/jobs";
-    const { mode, contact, ...infos } = detecterModeEnvoi(job.description, urlOffre, job);
+    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.description, urlOffre);
     return {
       metier: job.title,
       entreprise: job.companyName || "Non précisé",
       lieu: enTexte(job.locationRestrictions) || "Télétravail",
       remote: true,
-      mode, contact, ...infos, dateLimite: dateIso(job.expiryDate) || infos.dateLimite,
+      mode, contact, niveauDiplome, dateLimite: dateIso(job.expiryDate) || dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: "Himalayas",
       tags: enTexte(job.categories) + " " + (job.excerpt || ""),
@@ -421,14 +366,14 @@ async function recupererTheMuse() {
   const data = await res.json();
   return (data.results || []).map((job) => {
     const urlOffre = (job.refs && job.refs.landing_page) || "https://www.themuse.com/jobs";
-    const { mode, contact, ...infos } = detecterModeEnvoi(job.contents, urlOffre, job);
+    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.contents, urlOffre);
     const lieu = enTexte(job.locations) || "Non précisé";
     return {
       metier: job.name,
       entreprise: (job.company && job.company.name) || "Non précisé",
       lieu,
       remote: /flexible|remote/i.test(lieu),
-      mode, contact, ...infos,
+      mode, contact, niveauDiplome, dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: "The Muse",
       tags: enTexte(job.categories) + " " + enTexte(job.levels),
@@ -451,13 +396,13 @@ async function recupererJsonGenerique(nom, url, lieuParDefaut, remote) {
   const offres = liste.map((job) => {
     const metier = job.title || job.position || job.job_title || job.name || job.jobTitle;
     const urlOffre = job.url || job.link || job.apply_url || job.applyUrl || job.applicationLink || job.job_url || url;
-    const { mode, contact, ...infos } = detecterModeEnvoi(job.description || job.snippet, urlOffre, job);
+    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(job.description || job.snippet, urlOffre);
     return {
       metier,
       entreprise: enTexte(job.company_name || job.company || job.companyName || job.employer || job.organization) || "Non précisé",
       lieu: enTexte(job.location || job.country || job.city || job.jobGeo) || lieuParDefaut,
       remote: remote || /remote|télétravail/i.test(enTexte(job.location)),
-      mode, contact, ...infos,
+      mode, contact, niveauDiplome, dateLimite,
       documents: ["CV", "Lettre de motivation"],
       source: nom,
       tags: enTexte(job.tags || job.category || job.categories || job.skills) + " " + (job.description || "").slice(0, 200),
@@ -570,10 +515,6 @@ async function gererJobs(request, ctx) {
   // Afrique / Guinée en tête de liste (offres locales prioritaires)
   offres = parSource["GoAfricaOnline"].concat(parSource["ProGigFinder"], recupererGuinee(), offres);
   offres = dedupliquer(offres);
-
-  // 🚫 Offres suspectes (frais, paiement pour postuler) et offres dont la date limite est passée
-  const aujourdhui = new Date().toISOString().slice(0, 10);
-  offres = offres.filter((o) => !o.frais && (!o.dateLimite || o.dateLimite >= aujourdhui));
 
   const reponse = jsonResponse({
     genereLe: new Date().toISOString(),
@@ -1208,6 +1149,189 @@ async function gererDocTexte(request) {
   return jsonResponse({ texte });
 }
 
+
+// ============================================================
+// 🔎 /api/deep-search — RECHERCHE APPROFONDIE PAR IA (Guinée)
+// ============================================================
+// 1) Lance plusieurs recherches web ciblées (Brave Search si la variable
+//    BRAVE_API_KEY est définie, sinon DuckDuckGo HTML, sans clé).
+// 2) Télécharge les meilleures pages de résultats.
+// 3) Workers AI lit chaque page et en extrait l'offre (poste, employeur,
+//    lieu, diplôme, date limite, contact) et juge sa pertinence pour le profil.
+// L'IA ne fait qu'EXTRAIRE ce qui est écrit dans la page (jamais inventer) :
+// chaque offre garde le lien de l'annonce d'origine.
+
+const MODELE_IA_EXTRACTION = "@cf/meta/llama-3.1-8b-instruct";
+const DOMAINES_IGNORES = /(facebook\.com|fb\.com|instagram\.com|tiktok\.com|youtube\.com|twitter\.com|x\.com|wikipedia\.org|pinterest\.|whatsapp\.com)/i;
+
+function construireRequetesApprofondies(metier, ville) {
+  const m = (metier || "").trim();
+  const v = (ville || "").trim();
+  const q = [
+    `offre d'emploi ${m} Guinée`,
+    `recrutement ${m} Conakry ${v}`.trim(),
+    `avis de recrutement Guinée ${m} ONG entreprise`,
+    `${m} job vacancy Guinea Conakry`,
+  ];
+  return [...new Set(q.map((x) => x.replace(/\s+/g, " ").trim()))];
+}
+
+function nettoyerHtml(html) {
+  return String(html || "")
+    .replace(/<(script|style|noscript|svg|nav|footer|header|form)[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ").trim();
+}
+
+async function chercherBrave(requete, cle) {
+  const res = await fetchAvecDelai(
+    "https://api.search.brave.com/res/v1/web/search?count=10&country=ALL&q=" + encodeURIComponent(requete),
+    { headers: { "Accept": "application/json", "X-Subscription-Token": cle } }
+  );
+  if (!res.ok) throw new Error("Brave HTTP " + res.status);
+  const data = await res.json();
+  return ((data.web && data.web.results) || []).map((r) => ({
+    titre: r.title || "", url: r.url || "", extrait: nettoyerHtml(r.description || ""),
+  }));
+}
+
+async function chercherDuckDuckGo(requete) {
+  const res = await fetchAvecDelai("https://html.duckduckgo.com/html/?q=" + encodeURIComponent(requete), {
+    headers: enTetesNavigateur("https://duckduckgo.com/"),
+  });
+  if (!res.ok) throw new Error("DuckDuckGo HTTP " + res.status);
+  const html = await res.text();
+  const titres = [...html.matchAll(/<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+  const extraits = [...html.matchAll(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g)];
+  if (titres.length === 0) throw new Error("DuckDuckGo : aucun résultat lisible (blocage anti-robot probable)");
+  return titres.map((t, i) => {
+    let url = t[1].replace(/&amp;/g, "&");
+    if (url.startsWith("//")) url = "https:" + url;
+    try {
+      const u = new URL(url);
+      if (u.searchParams.get("uddg")) url = decodeURIComponent(u.searchParams.get("uddg"));
+    } catch (e) {}
+    return { titre: nettoyerHtml(t[2]), url, extrait: nettoyerHtml(extraits[i] ? extraits[i][1] : "") };
+  });
+}
+
+async function lirePage(url) {
+  const res = await fetchAvecDelai(url, { headers: enTetesNavigateur(url), redirect: "follow" });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const type = res.headers.get("content-type") || "";
+  if (!/text\/html|text\/plain|xhtml/i.test(type)) throw new Error("type non lisible : " + type);
+  return nettoyerHtml((await res.text()).slice(0, 400000)).slice(0, 4500);
+}
+
+function extraireJsonIA(sortie) {
+  const brut = typeof sortie === "string" ? sortie : (sortie && (sortie.response || sortie.result)) || "";
+  const m = String(brut).match(/\{[\s\S]*\}/);
+  if (!m) return null;
+  try { return JSON.parse(m[0]); } catch (e) { return null; }
+}
+
+async function analyserPageAvecIA(page, profil) {
+  const consigne =
+    "Tu lis le texte d'une page web. Réponds UNIQUEMENT par un objet JSON, sans autre texte. " +
+    "N'invente RIEN : si une information n'est pas écrite dans le texte, mets null.\n" +
+    'Format : {"est_offre":true|false,"metier":string|null,"entreprise":string|null,"lieu":string|null,' +
+    '"diplome":string|null,"date_limite":"AAAA-MM-JJ"|null,"contact_email":string|null,' +
+    '"pertinence":0-100,"resume":"1 phrase"}\n' +
+    '"est_offre" = true seulement si la page est UNE annonce précise de recrutement (pas un article, pas une liste générale, pas un blog). ' +
+    '"pertinence" = adéquation avec ce candidat : métier "' + (profil.metier || "") + '", formation "' + (profil.formation || "") +
+    '", compétences "' + (profil.competences || "") + '".';
+  const sortie = await ENV_AI.run(MODELE_IA_EXTRACTION, {
+    messages: [
+      { role: "system", content: consigne },
+      { role: "user", content: "URL : " + page.url + "\nTitre : " + page.titre + "\n\nTexte :\n" + page.texte },
+    ],
+    max_tokens: 350,
+    temperature: 0.1,
+  });
+  return extraireJsonIA(sortie);
+}
+
+async function gererDeepSearch(request, ctx, env) {
+  if (!ENV_AI) return jsonResponse({ erreur: "Binding AI absent (voir wrangler.toml)" }, 500);
+
+  let profil = {};
+  try { profil = await request.json(); } catch (e) {}
+  const metier = String(profil.metier || "").slice(0, 80).trim();
+  if (!metier) return jsonResponse({ erreur: "Le métier du profil est requis" }, 400);
+
+  // Cache 6 h par métier : évite de refaire (et de payer) la même recherche
+  const cache = caches.default;
+  const cleCache = new Request("https://cache.local/deep-search?m=" + encodeURIComponent(metier.toLowerCase()));
+  const enCache = await cache.match(cleCache);
+  if (enCache) return enCache;
+
+  const diagnostic = [];
+  const requetes = construireRequetesApprofondies(metier, profil.ville);
+  const brave = env && env.BRAVE_API_KEY;
+
+  // 1) Recherches web
+  const reponses = await Promise.allSettled(
+    requetes.map((q) => (brave ? chercherBrave(q, brave) : chercherDuckDuckGo(q)))
+  );
+  const candidats = new Map();
+  reponses.forEach((r, i) => {
+    if (r.status === "fulfilled") {
+      diagnostic.push({ etape: "recherche", requete: requetes[i], compte: r.value.length });
+      r.value.forEach((x) => {
+        if (!/^https?:\/\//i.test(x.url) || DOMAINES_IGNORES.test(x.url) || candidats.has(x.url)) return;
+        candidats.set(x.url, x);
+      });
+    } else {
+      diagnostic.push({ etape: "recherche", requete: requetes[i], compte: 0, erreur: String(r.reason) });
+    }
+  });
+
+  // 2) Lecture des meilleures pages (limite de sous-requêtes : 8 pages)
+  const aLire = [...candidats.values()].slice(0, 8);
+  const pages = (await Promise.allSettled(aLire.map(async (c) => {
+    let texte = "";
+    try { texte = await lirePage(c.url); } catch (e) { texte = c.extrait; }
+    return { ...c, texte: texte || c.extrait };
+  }))).filter((r) => r.status === "fulfilled" && r.value.texte && r.value.texte.length > 80).map((r) => r.value);
+  diagnostic.push({ etape: "lecture", compte: pages.length });
+
+  // 3) Extraction par l'IA
+  const analyses = await Promise.allSettled(pages.map((p) => analyserPageAvecIA(p, profil)));
+  const jobs = [];
+  analyses.forEach((r, i) => {
+    if (r.status !== "fulfilled" || !r.value) return;
+    const a = r.value, p = pages[i];
+    if (a.est_offre !== true || !a.metier || (Number(a.pertinence) || 0) < 40) return;
+    const texteComplet = p.titre + " " + p.texte;
+    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(texteComplet, p.url);
+    jobs.push({
+      metier: String(a.metier).slice(0, 120),
+      entreprise: a.entreprise ? String(a.entreprise).slice(0, 80) : "Voir l'annonce",
+      lieu: a.lieu ? String(a.lieu).slice(0, 80) : "Guinée",
+      remote: false,
+      mode, contact, niveauDiplome,
+      dateLimite: dateLimite || (/^\d{4}-\d{2}-\d{2}$/.test(a.date_limite || "") ? a.date_limite : null),
+      documents: ["CV", "Lettre de motivation"],
+      source: "Recherche IA",
+      lien: p.url,
+      deep: true,
+      pertinenceIA: Number(a.pertinence) || 0,
+      tags: ((a.metier || "") + " " + (a.resume || "") + " " + p.texte.slice(0, 900)).toLowerCase(),
+    });
+  });
+  diagnostic.push({ etape: "offres retenues par l'IA", compte: jobs.length });
+
+  const corps = jsonResponse({ genereLe: new Date().toISOString(), total: jobs.length, moteur: brave ? "Brave" : "DuckDuckGo", diagnostic, jobs });
+  if (jobs.length > 0) {
+    const copie = new Response(corps.body, corps);
+    copie.headers.set("Cache-Control", "public, max-age=21600");
+    ctx.waitUntil(cache.put(cleCache, copie.clone()));
+    return copie;
+  }
+  return corps;
+}
+
 export default {
   async fetch(request, env, ctx) {
     ENV_AI = env.AI || null;
@@ -1235,6 +1359,9 @@ export default {
       }
       if (url.pathname === "/api/translate" && request.method === "POST") {
         return await gererTranslate(request);
+      }
+      if (url.pathname === "/api/deep-search" && request.method === "POST") {
+        return await gererDeepSearch(request, ctx, env);
       }
       if (url.pathname === "/api/score" && request.method === "POST") {
         return await gererScore(request);
