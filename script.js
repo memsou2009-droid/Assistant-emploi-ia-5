@@ -2558,6 +2558,39 @@ function afficherOffresRemote(){
 
 }
 
+
+//////////////////////////////////////////////////////
+// 📍 OFFRES EN GUINÉE — toutes les offres situées en Guinée
+//////////////////////////////////////////////////////
+
+function estOffreGuinee(o){
+    let t = normaliserTexte((o.lieu || "") + " " + (o.pays || "") + " " + (o.source || ""));
+    if(/equatorial|bissau|papua|papouasie|new guinea/.test(t)) return false;
+    return /guinee|guinea|conakry|coyah|dubreka|kindia|boke|labe|mamou|kankan|nzerekore|faranah/.test(t);
+}
+
+function garantirZoneGuinee(){
+    if(document.getElementById("offresGuinee")) return;
+    let ancre = document.getElementById("offresRemote");
+    if(ancre) ancre = ancre.closest("details.section-offres") || ancre;
+    if(!ancre || !ancre.parentNode) return;
+    let bloc = document.createElement("div");
+    bloc.innerHTML = `<h2>📍 Offres en Guinée</h2><div id="offresGuinee"></div>`;
+    ancre.parentNode.insertBefore(bloc, ancre);
+}
+
+function afficherOffresGuinee(){
+    garantirZoneGuinee();
+    let np = niveauProfilCourant();
+    let liste = offres.filter(o => estOffreGuinee(o) && categorieOffre(o, np) === "A");
+    rendreSectionRepliable(
+        "offresGuinee",
+        liste,
+        (o) => construireCarteOffre(o),
+        "Aucune offre en Guinée pour le moment — relancez une recherche."
+    );
+}
+
 //////////////////////////////////////////////////////
 // 📂 TOUTES LES AUTRES OFFRES — séparées en deux sections :
 // les nouvelles offres de la dernière recherche, et les anciennes offres
@@ -2574,7 +2607,7 @@ function afficherToutesLesOffres(resultats){
     // et UNIQUEMENT ici : elle n'apparaît dans aucune autre section.
     let npTous = niveauProfilCourant();
     let nouvelles = offres.filter(o => o.nouvelle && categorieOffre(o, npTous) === "A");
-    let anciennes = offres.filter(o => !o.nouvelle && !o.remote && !idsRecommandees.has(o.id) && categorieOffre(o, npTous) === "A");
+    let anciennes = offres.filter(o => !o.nouvelle && !o.remote && !estOffreGuinee(o) && !idsRecommandees.has(o.id) && categorieOffre(o, npTous) === "A");
 
     rendreSectionRepliable(
         "offresNouvelles",
@@ -2590,7 +2623,9 @@ function afficherToutesLesOffres(resultats){
         "Aucune autre offre disponible pour le moment."
     );
 
+    afficherOffresGuinee();
     afficherSectionsNiveau();
+    remonterNouvellesOffresEnHaut();
 
 }
 
@@ -5065,17 +5100,29 @@ function remonterNouvellesOffresEnHaut(){
         let zoneReco = document.getElementById("offresRecommandees");
         if(!zoneNouvelles || !zoneReco) return;
 
-        let estTitre = (el) => el && /^H[1-6]$/.test(el.tagName);
+        // On déplace le bloc COMPLET (details dépliable si déjà créé, sinon
+        // titre + zone), jamais la zone seule : sinon il reste un bloc vide
+        // qui affiche un nombre mais ne se déplie pas.
+        // On s'assure que les deux sections sont bien dépliables AVANT de déplacer.
+        garantirEnteteDepliable("offresNouvelles");
+        garantirEnteteDepliable("offresRecommandees");
+        let blocNouvelles = zoneNouvelles.closest("details.section-offres");
+        let blocReco = zoneReco.closest("details.section-offres");
+        if(blocNouvelles && blocReco){
+            if(blocNouvelles !== blocReco && (blocReco.compareDocumentPosition(blocNouvelles) & Node.DOCUMENT_POSITION_FOLLOWING)){
+                blocReco.parentNode.insertBefore(blocNouvelles, blocReco);
+            }
+            return;
+        }
 
+        let estTitre = (el) => el && /^H[1-6]$/.test(el.tagName);
         let titreNouvelles = estTitre(zoneNouvelles.previousElementSibling)
             ? zoneNouvelles.previousElementSibling : null;
         let titreReco = estTitre(zoneReco.previousElementSibling)
             ? zoneReco.previousElementSibling : null;
-
-        let ancre = titreReco || zoneReco;
+        let ancre = blocReco || titreReco || zoneReco;
         let parent = ancre.parentNode;
         if(!parent) return;
-
         if(titreNouvelles) parent.insertBefore(titreNouvelles, ancre);
         parent.insertBefore(zoneNouvelles, ancre);
     }catch(e){
@@ -5083,6 +5130,8 @@ function remonterNouvellesOffresEnHaut(){
     }
 }
 
+// Appelée aussi après l'affichage des offres (les blocs dépliables sont
+// créés à ce moment-là).
 if(document.readyState === "loading"){
     document.addEventListener("DOMContentLoaded", remonterNouvellesOffresEnHaut);
 }else{
