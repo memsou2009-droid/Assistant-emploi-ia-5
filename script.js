@@ -1476,7 +1476,7 @@ function retenirOffresDuProfil(profil){
 
     offres = offres.filter(o =>
         o.source === "Ajout manuel" ||
-        (pertinents.has(o.id) && !o.frais && offreAccessibleProfil(o, profil) && (!filtrerParNiveau || offreAccessible(o, niveauProfil)))
+        ((o.deep || pertinents.has(o.id)) && !o.frais && offreAccessibleProfil(o, profil) && (!filtrerParNiveau || offreAccessible(o, niveauProfil)))
     );
 
     try{
@@ -1559,6 +1559,7 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     function filtrerParMots(motsRecherches){
         if(motsRecherches.length === 0) return [];
         return resultatsBruts.filter(o => {
+            if(o.deep) return true; // déjà jugée pertinente par la recherche approfondie IA
             let texte = normaliser(o.metier + " " + (o.tags || ""));
             return motsRecherches.some(mot => texte.includes(mot));
         });
@@ -2575,7 +2576,7 @@ function garantirZoneGuinee(){
     if(ancre) ancre = ancre.closest("details.section-offres") || ancre;
     if(!ancre || !ancre.parentNode) return;
     let bloc = document.createElement("div");
-    bloc.innerHTML = `<h2>📍 Offres en Guinée</h2><div id="offresGuinee"></div>`;
+    bloc.innerHTML = htmlBoutonRechercheApprofondie() + `<h2>📍 Offres en Guinée</h2><div id="offresGuinee"></div>`;
     ancre.parentNode.insertBefore(bloc, ancre);
 }
 
@@ -2589,6 +2590,64 @@ function afficherOffresGuinee(){
         (o) => construireCarteOffre(o),
         "Aucune offre en Guinée pour le moment — relancez une recherche."
     );
+}
+
+
+//////////////////////////////////////////////////////
+// 🔎 RECHERCHE APPROFONDIE PAR IA (Guinée)
+//////////////////////////////////////////////////////
+
+function htmlBoutonRechercheApprofondie(){
+    return `<div id="blocRechercheApprofondie"><button type="button" id="boutonRechercheApprofondie" onclick="lancerRechercheApprofondie()">🔎 Recherche approfondie IA (Guinée)</button>` +
+        `<p id="statutRechercheApprofondie"><small>L'IA cherche sur le web, lit les annonces et garde celles qui vous correspondent. Cela peut prendre 30 à 60 secondes.</small></p></div>`;
+}
+
+async function lancerRechercheApprofondie(){
+    let bouton = document.getElementById("boutonRechercheApprofondie");
+    let statut = document.getElementById("statutRechercheApprofondie");
+    let profil = null;
+    try{ profil = JSON.parse(localStorage.getItem("profil")); }catch(e){}
+
+    if(!profil || !profil.metier){
+        if(statut) statut.innerHTML = "⚠️ Renseignez d'abord le métier recherché dans votre profil.";
+        return;
+    }
+
+    if(bouton) bouton.disabled = true;
+    if(statut) statut.innerHTML = "🔎 Recherche approfondie en cours… (30 à 60 secondes, ne quittez pas la page)";
+
+    try{
+        let reponse = await fetch(URL_WORKER_API + "/api/deep-search", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                metier: profil.metier,
+                formation: profil.formation || "",
+                competences: profil.competences || "",
+                ville: profil.ville || profil.lieu || ""
+            }),
+            signal: AbortSignal.timeout(120000)
+        });
+        if(!reponse.ok) throw new Error("HTTP " + reponse.status);
+        let data = await reponse.json();
+        let jobs = data.jobs || [];
+
+        let diag = (data.diagnostic || []).map(d =>
+            d.erreur ? `${d.requete || d.etape} : ❌ ${d.erreur}` : `${d.requete || d.etape} : ${d.compte}`
+        ).join("<br>");
+
+        if(jobs.length === 0){
+            if(statut) statut.innerHTML = "😕 Aucune annonce pertinente trouvée cette fois.<br><small>" + diag + "</small>";
+        } else {
+            if(statut) statut.innerHTML = `✅ ${jobs.length} annonce(s) trouvée(s) par l'IA (${data.moteur}). Vérifiez toujours l'annonce d'origine avant de postuler.`;
+            await genererResultatsRecherche(jobs, "Recherche IA : ✅ " + jobs.length + " offre(s)<br>" + diag, profil);
+        }
+    }catch(e){
+        console.error("Recherche approfondie :", e);
+        if(statut) statut.innerHTML = "❌ La recherche approfondie a échoué (" + e.message + "). Réessayez dans un moment.";
+    }finally{
+        if(bouton) bouton.disabled = false;
+    }
 }
 
 //////////////////////////////////////////////////////
