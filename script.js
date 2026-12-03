@@ -1397,9 +1397,9 @@ function afficherSectionsNiveau(){
     "Offres ouvertes aux débutants ou avec formation sur place, sans diplôme précisé.");
   garantirSectionOffres("offresAVerifier", "🔍 Niveau d'études à vérifier",
     "Ces offres ne précisent pas le diplôme exigé : lisez l'annonce avant de postuler.");
-  rendreSectionRepliable("offresAVerifier", offres.filter(o => categorieOffre(o, np) === "B"),
+  rendreSectionRepliable("offresAVerifier", offres.filter(o => !o.nouvelle && categorieOffre(o, np) === "B"),
     (o) => construireCarteOffre(o), "Aucune offre à vérifier pour le moment.");
-  rendreSectionRepliable("offresAccessibles", offres.filter(o => categorieOffre(o, np) === "C"),
+  rendreSectionRepliable("offresAccessibles", offres.filter(o => !o.nouvelle && categorieOffre(o, np) === "C"),
     (o) => construireCarteOffre(o), "Aucune opportunité accessible pour le moment.");
 }
 
@@ -2582,7 +2582,7 @@ function garantirZoneGuinee(){
 function afficherOffresGuinee(){
     garantirZoneGuinee();
     let np = niveauProfilCourant();
-    let liste = offres.filter(o => estOffreGuinee(o) && categorieOffre(o, np) === "A");
+    let liste = offres.filter(o => !o.nouvelle && estOffreGuinee(o) && categorieOffre(o, np) === "A");
     rendreSectionRepliable(
         "offresGuinee",
         liste,
@@ -2606,13 +2606,18 @@ function afficherToutesLesOffres(resultats){
     // Toute offre nouvelle (télétravail, recommandée ou autre) est listée ici
     // et UNIQUEMENT ici : elle n'apparaît dans aucune autre section.
     let npTous = niveauProfilCourant();
-    let nouvelles = offres.filter(o => o.nouvelle && categorieOffre(o, npTous) === "A");
+    let nouvelles = offres.filter(o => o.nouvelle);
     let anciennes = offres.filter(o => !o.nouvelle && !o.remote && !estOffreGuinee(o) && !idsRecommandees.has(o.id) && categorieOffre(o, npTous) === "A");
 
     rendreSectionRepliable(
         "offresNouvelles",
         nouvelles,
-        (o) => construireCarteOffre(o),
+        (o) => {
+            let cat = categorieOffre(o, npTous);
+            let note = cat === "B" ? `<p><small>🔍 Niveau d'études non précisé : lisez l'annonce avant de postuler.</small></p>`
+                     : cat === "C" ? `<p><small>🌱 Offre ouverte aux débutants.</small></p>` : "";
+            return note + construireCarteOffre(o);
+        },
         "Aucune nouvelle offre pour le moment — relancez une recherche."
     );
 
