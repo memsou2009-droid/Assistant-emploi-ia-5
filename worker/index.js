@@ -1332,7 +1332,7 @@ async function gererDeepSearch(request, ctx, env) {
   analyses.forEach((r, i) => {
     const p = pages[i];
     const nom = String(p.titre || p.url).slice(0, 45);
-    if (r.status !== "fulfilled") { rejets.push({ etape: "rejet : " + nom, compte: "erreur IA" }); return; }
+    if (r.status !== "fulfilled") { rejets.push({ etape: "rejet : " + nom, compte: "erreur IA — " + String((r.reason && r.reason.message) || r.reason).slice(0, 160) }); return; }
     if (!r.value) { rejets.push({ etape: "rejet : " + nom, compte: "réponse IA illisible" }); return; }
     const a = r.value;
     if (a.est_offre !== true || !a.metier) { rejets.push({ etape: "rejet : " + nom, compte: "pas une annonce précise" }); return; }
