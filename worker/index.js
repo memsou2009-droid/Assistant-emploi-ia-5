@@ -1153,8 +1153,8 @@ async function gererDocTexte(request) {
 // ============================================================
 // 🔎 /api/deep-search — RECHERCHE APPROFONDIE PAR IA (Guinée)
 // ============================================================
-// 1) Lance plusieurs recherches web ciblées (Brave Search si la variable
-//    BRAVE_API_KEY est définie, sinon DuckDuckGo HTML, sans clé).
+// 1) Lance plusieurs recherches web ciblées (Tavily si la variable secrète
+//    TAVILY_API_KEY est définie, sinon Brave si BRAVE_API_KEY, sinon DuckDuckGo).
 // 2) Télécharge les meilleures pages de résultats.
 // 3) Workers AI lit chaque page et en extrait l'offre (poste, employeur,
 //    lieu, diplôme, date limite, contact) et juge sa pertinence pour le profil.
@@ -1194,6 +1194,34 @@ async function chercherBrave(requete, cle) {
   return ((data.web && data.web.results) || []).map((r) => ({
     titre: r.title || "", url: r.url || "", extrait: nettoyerHtml(r.description || ""),
   }));
+}
+
+async function chercherTavily(requete, cle) {
+  const res = await fetch("https://api.tavily.com/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + cle },
+    body: JSON.stringify({ query: requete, search_depth: "basic", max_results: 10 }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error("Tavily HTTP " + res.status);
+  const data = await res.json();
+  return (data.results || []).map((r) => ({
+    titre: r.title || "", url: r.url || "", extrait: nettoyerHtml(r.content || ""),
+  }));
+}
+
+// Moteur de recherche : Tavily en premier ; si Tavily échoue (quota, panne),
+// on retombe sur Brave (si clé) puis DuckDuckGo.
+async function chercherWeb(requete, env) {
+  const tavily = env && env.TAVILY_API_KEY;
+  const brave = env && env.BRAVE_API_KEY;
+  if (tavily) {
+    try { return { moteur: "Tavily", liste: await chercherTavily(requete, tavily) }; } catch (e) {}
+  }
+  if (brave) {
+    try { return { moteur: "Brave", liste: await chercherBrave(requete, brave) }; } catch (e) {}
+  }
+  return { moteur: "DuckDuckGo", liste: await chercherDuckDuckGo(requete) };
 }
 
 async function chercherDuckDuckGo(requete) {
@@ -1268,17 +1296,16 @@ async function gererDeepSearch(request, ctx, env) {
 
   const diagnostic = [];
   const requetes = construireRequetesApprofondies(metier, profil.ville);
-  const brave = env && env.BRAVE_API_KEY;
+  const moteursUtilises = new Set();
 
   // 1) Recherches web
-  const reponses = await Promise.allSettled(
-    requetes.map((q) => (brave ? chercherBrave(q, brave) : chercherDuckDuckGo(q)))
-  );
+  const reponses = await Promise.allSettled(requetes.map((q) => chercherWeb(q, env)));
   const candidats = new Map();
   reponses.forEach((r, i) => {
     if (r.status === "fulfilled") {
-      diagnostic.push({ etape: "recherche", requete: requetes[i], compte: r.value.length });
-      r.value.forEach((x) => {
+      moteursUtilises.add(r.value.moteur);
+      diagnostic.push({ etape: "recherche", requete: requetes[i], moteur: r.value.moteur, compte: r.value.liste.length });
+      r.value.liste.forEach((x) => {
         if (!/^https?:\/\//i.test(x.url) || DOMAINES_IGNORES.test(x.url) || candidats.has(x.url)) return;
         candidats.set(x.url, x);
       });
@@ -1322,7 +1349,7 @@ async function gererDeepSearch(request, ctx, env) {
   });
   diagnostic.push({ etape: "offres retenues par l'IA", compte: jobs.length });
 
-  const corps = jsonResponse({ genereLe: new Date().toISOString(), total: jobs.length, moteur: brave ? "Brave" : "DuckDuckGo", diagnostic, jobs });
+  const corps = jsonResponse({ genereLe: new Date().toISOString(), total: jobs.length, moteur: [...moteursUtilises].join(" + ") || "aucun", diagnostic, jobs });
   if (jobs.length > 0) {
     const copie = new Response(corps.body, corps);
     copie.headers.set("Cache-Control", "public, max-age=21600");
