@@ -1314,8 +1314,10 @@ async function gererDeepSearch(request, ctx, env) {
     }
   });
 
-  // 2) Lecture des meilleures pages (limite de sous-requêtes : 8 pages)
-  const aLire = [...candidats.values()].slice(0, 8);
+  diagnostic.push({ etape: "moteur de recherche utilisé", compte: [...moteursUtilises].join(" + ") || "aucun" });
+
+  // 2) Lecture des meilleures pages (limite de sous-requêtes : 12 pages)
+  const aLire = [...candidats.values()].slice(0, 12);
   const pages = (await Promise.allSettled(aLire.map(async (c) => {
     let texte = "";
     try { texte = await lirePage(c.url); } catch (e) { texte = c.extrait; }
@@ -1326,10 +1328,15 @@ async function gererDeepSearch(request, ctx, env) {
   // 3) Extraction par l'IA
   const analyses = await Promise.allSettled(pages.map((p) => analyserPageAvecIA(p, profil)));
   const jobs = [];
+  const rejets = [];
   analyses.forEach((r, i) => {
-    if (r.status !== "fulfilled" || !r.value) return;
-    const a = r.value, p = pages[i];
-    if (a.est_offre !== true || !a.metier || (Number(a.pertinence) || 0) < 40) return;
+    const p = pages[i];
+    const nom = String(p.titre || p.url).slice(0, 45);
+    if (r.status !== "fulfilled") { rejets.push({ etape: "rejet : " + nom, compte: "erreur IA" }); return; }
+    if (!r.value) { rejets.push({ etape: "rejet : " + nom, compte: "réponse IA illisible" }); return; }
+    const a = r.value;
+    if (a.est_offre !== true || !a.metier) { rejets.push({ etape: "rejet : " + nom, compte: "pas une annonce précise" }); return; }
+    if ((Number(a.pertinence) || 0) < 40) { rejets.push({ etape: "rejet : " + nom, compte: "pertinence " + (Number(a.pertinence) || 0) + "/100" }); return; }
     const texteComplet = p.titre + " " + p.texte;
     const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(texteComplet, p.url);
     jobs.push({
@@ -1348,6 +1355,7 @@ async function gererDeepSearch(request, ctx, env) {
     });
   });
   diagnostic.push({ etape: "offres retenues par l'IA", compte: jobs.length });
+  rejets.slice(0, 12).forEach((x) => diagnostic.push(x));
 
   const corps = jsonResponse({ genereLe: new Date().toISOString(), total: jobs.length, moteur: [...moteursUtilises].join(" + ") || "aucun", diagnostic, jobs });
   if (jobs.length > 0) {
