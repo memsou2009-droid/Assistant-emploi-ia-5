@@ -1161,7 +1161,9 @@ async function gererDocTexte(request) {
 // L'IA ne fait qu'EXTRAIRE ce qui est écrit dans la page (jamais inventer) :
 // chaque offre garde le lien de l'annonce d'origine.
 
-const MODELE_IA_EXTRACTION = "@cf/meta/llama-3.1-8b-instruct";
+// Le modèle « llama-3.1-8b-instruct » a été retiré par Cloudflare le 30/05/2026.
+// On essaie d'abord la version « -fast » (toujours active), puis un modèle plus gros en secours.
+const MODELES_IA_EXTRACTION = ["@cf/meta/llama-3.1-8b-instruct-fast", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
 const DOMAINES_IGNORES = /(facebook\.com|fb\.com|instagram\.com|tiktok\.com|youtube\.com|twitter\.com|x\.com|wikipedia\.org|pinterest\.|whatsapp\.com)/i;
 
 function construireRequetesApprofondies(metier, ville) {
@@ -1269,15 +1271,22 @@ async function analyserPageAvecIA(page, profil) {
     '"est_offre" = true seulement si la page est UNE annonce précise de recrutement (pas un article, pas une liste générale, pas un blog). ' +
     '"pertinence" = adéquation avec ce candidat : métier "' + (profil.metier || "") + '", formation "' + (profil.formation || "") +
     '", compétences "' + (profil.competences || "") + '".';
-  const sortie = await ENV_AI.run(MODELE_IA_EXTRACTION, {
+  const entree = {
     messages: [
       { role: "system", content: consigne },
       { role: "user", content: "URL : " + page.url + "\nTitre : " + page.titre + "\n\nTexte :\n" + page.texte },
     ],
     max_tokens: 350,
     temperature: 0.1,
-  });
-  return extraireJsonIA(sortie);
+  };
+  let derniereErreur = null;
+  for (const modele of MODELES_IA_EXTRACTION) {
+    try {
+      const sortie = await ENV_AI.run(modele, entree);
+      return extraireJsonIA(sortie);
+    } catch (e) { derniereErreur = e; }
+  }
+  throw derniereErreur;
 }
 
 async function gererDeepSearch(request, ctx, env) {
