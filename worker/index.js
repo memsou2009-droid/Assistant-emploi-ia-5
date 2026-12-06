@@ -1255,11 +1255,26 @@ async function lirePage(url) {
 }
 
 function extraireJsonIA(sortie) {
-  const brut = typeof sortie === "string" ? sortie : (sortie && (sortie.response || sortie.result)) || "";
-  const m = String(brut).match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try { return JSON.parse(m[0]); } catch (e) { return null; }
+  // Formats possibles : texte, {response: texte}, {response: objet déjà parsé},
+  // ou format OpenAI {choices:[{message:{content}}]}
+  if (sortie && typeof sortie === "object") {
+    const r = sortie.response;
+    if (r && typeof r === "object") return r; // JSON déjà parsé par Cloudflare
+  }
+  let brut = "";
+  if (typeof sortie === "string") brut = sortie;
+  else if (sortie && typeof sortie.response === "string") brut = sortie.response;
+  else if (sortie && typeof sortie.result === "string") brut = sortie.result;
+  else if (sortie && sortie.choices && sortie.choices[0]) {
+    const c = sortie.choices[0];
+    brut = (c.message && c.message.content) || c.text || "";
+  }
+  brut = String(brut).replace(/```json|```/gi, "");
+  const m = brut.match(/\{[\s\S]*\}/);
+  if (!m) { derniereSortieIA = brut.slice(0, 120) || JSON.stringify(sortie || null).slice(0, 120); return null; }
+  try { return JSON.parse(m[0]); } catch (e) { derniereSortieIA = "JSON invalide : " + m[0].slice(0, 100); return null; }
 }
+let derniereSortieIA = "";
 
 async function analyserPageAvecIA(page, profil) {
   const consigne =
@@ -1342,7 +1357,7 @@ async function gererDeepSearch(request, ctx, env) {
     const p = pages[i];
     const nom = String(p.titre || p.url).slice(0, 45);
     if (r.status !== "fulfilled") { rejets.push({ etape: "rejet : " + nom, compte: "erreur IA — " + String((r.reason && r.reason.message) || r.reason).slice(0, 160) }); return; }
-    if (!r.value) { rejets.push({ etape: "rejet : " + nom, compte: "réponse IA illisible" }); return; }
+    if (!r.value) { rejets.push({ etape: "rejet : " + nom, compte: "réponse IA illisible — " + derniereSortieIA }); return; }
     const a = r.value;
     if (a.est_offre !== true || !a.metier) { rejets.push({ etape: "rejet : " + nom, compte: "pas une annonce précise" }); return; }
     if ((Number(a.pertinence) || 0) < 40) { rejets.push({ etape: "rejet : " + nom, compte: "pertinence " + (Number(a.pertinence) || 0) + "/100" }); return; }
