@@ -1166,9 +1166,20 @@ async function gererDocTexte(request) {
 const MODELES_IA_EXTRACTION = ["@cf/meta/llama-3.1-8b-instruct-fast", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
 const DOMAINES_IGNORES = /(facebook\.com|fb\.com|instagram\.com|tiktok\.com|youtube\.com|twitter\.com|x\.com|wikipedia\.org|pinterest\.|whatsapp\.com)/i;
 
-function construireRequetesApprofondies(metier, ville) {
+function construireRequetesApprofondies(metier, ville, zone, pays) {
   const m = (metier || "").trim();
   const v = (ville || "").trim();
+  const p = (pays || "").trim();
+  if (zone === "monde") {
+    // Autres pays : requêtes sans « Guinée » (la Guinée a son propre bouton)
+    const q = [
+      `${m} job vacancy ${p}`.trim(),
+      `offre d'emploi ${m} recrutement ${p}`.trim(),
+      `${m} avis de recrutement Afrique ${p}`.trim(),
+      `${m} remote job opening apply`,
+    ];
+    return [...new Set(q.map((x) => x.replace(/\s+/g, " ").trim()))];
+  }
   const q = [
     `offre d'emploi ${m} Guinée`,
     `recrutement ${m} Conakry ${v}`.trim(),
@@ -1311,15 +1322,18 @@ async function gererDeepSearch(request, ctx, env) {
   try { profil = await request.json(); } catch (e) {}
   const metier = String(profil.metier || "").slice(0, 80).trim();
   if (!metier) return jsonResponse({ erreur: "Le métier du profil est requis" }, 400);
+  // zone : "guinee" (par défaut) ou "monde" (autres pays, Guinée exclue)
+  const zone = String(profil.zone || "guinee").toLowerCase() === "monde" ? "monde" : "guinee";
+  const paysDemande = String(profil.pays || "").slice(0, 40).trim();
 
   // Cache 6 h par métier : évite de refaire (et de payer) la même recherche
   const cache = caches.default;
-  const cleCache = new Request("https://cache.local/deep-search?m=" + encodeURIComponent(metier.toLowerCase()));
+  const cleCache = new Request("https://cache.local/deep-search?z=" + zone + "&p=" + encodeURIComponent(paysDemande.toLowerCase()) + "&m=" + encodeURIComponent(metier.toLowerCase()));
   const enCache = await cache.match(cleCache);
   if (enCache) return enCache;
 
   const diagnostic = [];
-  const requetes = construireRequetesApprofondies(metier, profil.ville);
+  const requetes = construireRequetesApprofondies(metier, profil.ville, zone, paysDemande);
   const moteursUtilises = new Set();
 
   // 1) Recherches web
@@ -1359,6 +1373,10 @@ async function gererDeepSearch(request, ctx, env) {
     if (r.status !== "fulfilled") { rejets.push({ etape: "rejet : " + nom, compte: "erreur IA — " + String((r.reason && r.reason.message) || r.reason).slice(0, 160) }); return; }
     if (!r.value) { rejets.push({ etape: "rejet : " + nom, compte: "réponse IA illisible — " + derniereSortieIA }); return; }
     const a = r.value;
+    // Fiches de candidats (ex. AfricaWork « Profil N° … ») : ce ne sont pas des offres
+    if (/Profil N°|Donn[ée]es inscrits|D[ée]poser une mission de recrutement/i.test(p.titre + " " + p.texte)) { rejets.push({ etape: "rejet : " + nom, compte: "fiche candidat, pas une offre" }); return; }
+    // Zone « monde » : on écarte les offres de Guinée (elles sont dans l'autre bouton)
+    if (zone === "monde" && /guin[ée]e|conakry|\.gn(\/|$)/i.test((a.lieu || "") + " " + p.url + " " + p.titre)) { rejets.push({ etape: "rejet : " + nom, compte: "offre Guinée (autre bouton)" }); return; }
     if (a.est_offre !== true || !a.metier) { rejets.push({ etape: "rejet : " + nom, compte: "pas une annonce précise" }); return; }
     if ((Number(a.pertinence) || 0) < 40) { rejets.push({ etape: "rejet : " + nom, compte: "pertinence " + (Number(a.pertinence) || 0) + "/100" }); return; }
     const texteComplet = p.titre + " " + p.texte;
@@ -1368,12 +1386,13 @@ async function gererDeepSearch(request, ctx, env) {
     jobs.push({
       metier: String(a.metier).slice(0, 120),
       entreprise: a.entreprise ? String(a.entreprise).slice(0, 80) : "Voir l'annonce",
-      lieu: a.lieu ? String(a.lieu).slice(0, 80) : "Guinée",
+      lieu: a.lieu ? String(a.lieu).slice(0, 80) : (zone === "monde" ? "Voir l'annonce" : "Guinée"),
       remote: false,
       mode, contact, niveauDiplome,
       dateLimite: dateFinale,
       documents: ["CV", "Lettre de motivation"],
       source: "Recherche IA",
+      zone,
       lien: p.url,
       deep: true,
       pertinenceIA: Number(a.pertinence) || 0,
