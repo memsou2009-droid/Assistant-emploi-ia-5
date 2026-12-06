@@ -1170,6 +1170,12 @@ function construireRequetesApprofondies(metier, ville, zone, pays) {
   const m = (metier || "").trim();
   const v = (ville || "").trim();
   const p = (pays || "").trim();
+  if (zone === "tous") {
+    return [...new Set([
+      ...construireRequetesApprofondies(metier, ville, "guinee", pays),
+      ...construireRequetesApprofondies(metier, ville, "monde", pays),
+    ])];
+  }
   if (zone === "monde") {
     // Autres pays : requêtes sans « Guinée » (la Guinée a son propre bouton)
     const q = [
@@ -1322,8 +1328,9 @@ async function gererDeepSearch(request, ctx, env) {
   try { profil = await request.json(); } catch (e) {}
   const metier = String(profil.metier || "").slice(0, 80).trim();
   if (!metier) return jsonResponse({ erreur: "Le métier du profil est requis" }, 400);
-  // zone : "guinee" (par défaut) ou "monde" (autres pays, Guinée exclue)
-  const zone = String(profil.zone || "guinee").toLowerCase() === "monde" ? "monde" : "guinee";
+  // zone : "tous" (par défaut : Guinée + autres pays, un seul bouton), "guinee" ou "monde"
+  const zoneDemandee = String(profil.zone || "tous").toLowerCase();
+  const zone = ["guinee", "monde"].includes(zoneDemandee) ? zoneDemandee : "tous";
   const paysDemande = String(profil.pays || "").slice(0, 40).trim();
 
   // Cache 6 h par métier : évite de refaire (et de payer) la même recherche
@@ -1355,7 +1362,7 @@ async function gererDeepSearch(request, ctx, env) {
   diagnostic.push({ etape: "moteur de recherche utilisé", compte: [...moteursUtilises].join(" + ") || "aucun" });
 
   // 2) Lecture des meilleures pages (limite de sous-requêtes : 12 pages)
-  const aLire = [...candidats.values()].slice(0, 12);
+  const aLire = [...candidats.values()].slice(0, zone === "tous" ? 18 : 12);
   const pages = (await Promise.allSettled(aLire.map(async (c) => {
     let texte = "";
     try { texte = await lirePage(c.url); } catch (e) { texte = c.extrait; }
@@ -1383,16 +1390,17 @@ async function gererDeepSearch(request, ctx, env) {
     const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(texteComplet, p.url);
     const dateFinale = dateLimite || (/^\d{4}-\d{2}-\d{2}$/.test(a.date_limite || "") ? a.date_limite : null);
     if (dateFinale && dateFinale < new Date().toISOString().slice(0, 10)) { rejets.push({ etape: "rejet : " + nom, compte: "expirée le " + dateFinale }); return; }
+    const estGuinee = /guin[ée]e|conakry|\.gn(\/|$)/i.test((a.lieu || "") + " " + p.url + " " + p.titre) && !/[ée]quatoriale|bissau/i.test((a.lieu || "") + " " + p.titre);
     jobs.push({
       metier: String(a.metier).slice(0, 120),
       entreprise: a.entreprise ? String(a.entreprise).slice(0, 80) : "Voir l'annonce",
-      lieu: a.lieu ? String(a.lieu).slice(0, 80) : (zone === "monde" ? "Voir l'annonce" : "Guinée"),
+      lieu: a.lieu ? String(a.lieu).slice(0, 80) : (estGuinee ? "Guinée" : "Voir l'annonce"),
       remote: false,
       mode, contact, niveauDiplome,
       dateLimite: dateFinale,
       documents: ["CV", "Lettre de motivation"],
       source: "Recherche IA",
-      zone,
+      zone: estGuinee ? "guinee" : "monde",
       lien: p.url,
       deep: true,
       pertinenceIA: Number(a.pertinence) || 0,
