@@ -73,7 +73,7 @@ const MOIS_DATE = {janvier:1,fevrier:2,mars:3,avril:4,mai:5,juin:6,juillet:7,aou
 
 function dateValide(a, m, j) {
   const an = new Date().getFullYear();
-  if (m < 1 || m > 12 || j < 1 || j > 31 || a < an - 1 || a > an + 2) return null;
+  if (m < 1 || m > 12 || j < 1 || j > 31 || a < an - 15 || a > an + 2) return null;
   return a + "-" + String(m).padStart(2, "0") + "-" + String(j).padStart(2, "0");
 }
 
@@ -1363,13 +1363,15 @@ async function gererDeepSearch(request, ctx, env) {
     if ((Number(a.pertinence) || 0) < 40) { rejets.push({ etape: "rejet : " + nom, compte: "pertinence " + (Number(a.pertinence) || 0) + "/100" }); return; }
     const texteComplet = p.titre + " " + p.texte;
     const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(texteComplet, p.url);
+    const dateFinale = dateLimite || (/^\d{4}-\d{2}-\d{2}$/.test(a.date_limite || "") ? a.date_limite : null);
+    if (dateFinale && dateFinale < new Date().toISOString().slice(0, 10)) { rejets.push({ etape: "rejet : " + nom, compte: "expirée le " + dateFinale }); return; }
     jobs.push({
       metier: String(a.metier).slice(0, 120),
       entreprise: a.entreprise ? String(a.entreprise).slice(0, 80) : "Voir l'annonce",
       lieu: a.lieu ? String(a.lieu).slice(0, 80) : "Guinée",
       remote: false,
       mode, contact, niveauDiplome,
-      dateLimite: dateLimite || (/^\d{4}-\d{2}-\d{2}$/.test(a.date_limite || "") ? a.date_limite : null),
+      dateLimite: dateFinale,
       documents: ["CV", "Lettre de motivation"],
       source: "Recherche IA",
       lien: p.url,
