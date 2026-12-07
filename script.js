@@ -2341,15 +2341,79 @@ function lireOffre(id){
 
     } else {
 
-        // Offre à postuler par email : pas de page à ouvrir
+        // Offre à postuler par email : pas de page à ouvrir -> panneau de lecture
         memoriserRetourOffre(id, false);
-        alert(
-            "📋 " + offre.metier + "\n🏢 " + offre.entreprise + "\n📍 " + (offre.lieu || "Non précisé") +
-            (offre.contact ? "\n\n📧 Cette offre se postule par email : " + offre.contact : "") +
-            "\n\nSi elle vous convient, appuyez sur « Préparer cette candidature »."
-        );
+        afficherPanneauOffre(offre);
 
     }
+
+}
+
+// 📖 Panneau de lecture d'une offre (remplace l'ancien alert()).
+// N'affiche que les infos réellement connues : les valeurs vides ou
+// du type « Voir l'annonce » / « non précisé » sont ignorées.
+function valeurOffreUtile(v){
+    let t = String(v == null ? "" : v).trim();
+    if(!t) return "";
+    if(/^(voir l'annonce|non pr[ée]cis[ée]e?|n\/a|-)$/i.test(t)) return "";
+    return t;
+}
+
+function fermerPanneauOffre(){
+    let p = document.getElementById("panneauOffre");
+    if(p) p.remove();
+}
+
+function afficherPanneauOffre(offre){
+
+    fermerPanneauOffre();
+
+    let h = echapperHtmlOffre;
+    let entreprise = valeurOffreUtile(offre.entreprise);
+    let lieu = valeurOffreUtile(offre.lieu);
+    let description = valeurOffreUtile(offre.description) || valeurOffreUtile(offre.resume);
+    let contact = (offre.contact || "").trim();
+    let estEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact);
+    let lien = valeurOffreUtile(offre.url || offre.lien || offre.lienAnnonce);
+    if(!lien && /^https?:\/\//i.test(contact)) lien = contact;
+
+    let lignes = [
+        entreprise ? `<p>🏢 ${h(entreprise)}</p>` : "",
+        lieu ? `<p>📍 ${h(lieu)}</p>` : "",
+        valeurOffreUtile(offre.contrat) ? `<p>📄 Contrat : ${h(offre.contrat)}</p>` : "",
+        valeurOffreUtile(offre.experience) ? `<p>💼 Expérience : ${h(offre.experience)}</p>` : "",
+        valeurOffreUtile(offre.salaire) ? `<p>💰 Salaire : ${h(offre.salaire)}</p>` : "",
+        valeurOffreUtile(offre.dateLimite) ? `<p>⏳ Date limite : ${h(offre.dateLimite)}</p>` : "",
+        valeurOffreUtile(offre.source) ? `<p>🌐 Source : ${h(offre.source)}</p>` : ""
+    ].join("");
+
+    let texte = description
+        ? `<div style="white-space:pre-wrap;background:#f5f5f5;border-radius:10px;padding:10px;margin:10px 0;">${h(description)}</div>`
+        : `<p style="background:#fff8e1;border-radius:10px;padding:10px;margin:10px 0;">ℹ️ Cette offre ne contient pas de description détaillée. Seule l'adresse de candidature est connue : vérifiez l'annonce d'origine avant de postuler.</p>`;
+
+    let boutons = "";
+    if(estEmail){
+        boutons += `<a href="mailto:${encodeURIComponent(contact).replace(/%40/g,"@")}?subject=${encodeURIComponent("Candidature : " + (offre.metier || ""))}" style="display:block;text-align:center;background:#1565c0;color:#fff;padding:12px;border-radius:10px;text-decoration:none;margin-bottom:8px;">📧 Postuler par email</a>`;
+    }
+    if(lien){
+        boutons += `<a href="${h(lien)}" target="_blank" rel="noopener" style="display:block;text-align:center;background:#fff;color:#1565c0;border:2px solid #1565c0;padding:10px;border-radius:10px;text-decoration:none;margin-bottom:8px;">🌐 Ouvrir l'annonce d'origine</a>`;
+    }
+
+    let fond = document.createElement("div");
+    fond.id = "panneauOffre";
+    fond.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:9999;display:flex;align-items:flex-end;justify-content:center;";
+    fond.onclick = (e) => { if(e.target === fond) fermerPanneauOffre(); };
+    fond.innerHTML = `
+    <div style="background:#fff;color:#222;width:100%;max-width:560px;max-height:85vh;overflow-y:auto;border-radius:18px 18px 0 0;padding:16px;box-sizing:border-box;">
+        <h3 style="margin:0 0 8px 0;">📋 ${h(offre.metier || "Offre")}</h3>
+        ${lignes}
+        ${estEmail ? `<p>📧 Candidature par email : <b>${h(contact)}</b></p>` : ""}
+        ${texte}
+        ${boutons}
+        <button type="button" onclick="fermerPanneauOffre()" style="width:100%;margin-top:4px;">Fermer</button>
+        <p style="margin:8px 0 0 0;"><small>Si l'offre vous convient, fermez ce panneau puis appuyez sur « Préparer cette candidature ».</small></p>
+    </div>`;
+    document.body.appendChild(fond);
 
 }
 
