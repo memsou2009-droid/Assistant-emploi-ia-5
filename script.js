@@ -1124,7 +1124,7 @@ async function rechercherOffresViaWorker(profil){
         ligneDiagnostic = (data.diagnostic || []).map(d =>
             d.erreur ?
             `${d.source} : ❌ échec (${d.erreur})` :
-            `${d.source} : ✅ ${d.compte} offre(s)`
+            `${d.source} : ✅ ${d.compte} offre(s)` + (d.note ? ` ⚠️ ${d.note}` : "")
         ).join("<br>");
 
 
