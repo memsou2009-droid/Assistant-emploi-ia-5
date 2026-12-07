@@ -127,7 +127,7 @@ function dedupliquer(offres) {
   });
 }
 async function recupererArbeitnow() {
-  const res = await fetch("https://www.arbeitnow.com/api/job-board-api", {
+  const res = await fetchAvecReessai("https://www.arbeitnow.com/api/job-board-api", {
     headers: {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
       "Accept": "application/json",
@@ -550,6 +550,64 @@ async function recupererMansaTalents() {
   return [...trouvees.values()];
 }
 
+// ============================================================
+// Diagnostic lisible + mémoire par source
+// ============================================================
+// fetch avec une seule nouvelle tentative si le site répond 429 (trop de requêtes)
+async function fetchAvecReessai(url, options = {}) {
+  let res = await fetchAvecDelai(url, options);
+  if (res.status === 429) {
+    const attente = Math.min(3000, (Number(res.headers.get("Retry-After")) || 1.5) * 1000);
+    await new Promise((ok) => setTimeout(ok, attente));
+    res = await fetchAvecDelai(url, options);
+  }
+  return res;
+}
+
+// Transforme une erreur technique en cause lisible, affichée dans l'app
+// (« Détail par source »). Le code HTTP reste visible entre parenthèses.
+function expliquerErreur(nom, e) {
+  const msg = String((e && e.message) || e || "");
+  const http = msg.match(/HTTP (\d{3})/);
+  if (http) {
+    const c = Number(http[1]);
+    if (c === 429) return "trop de requêtes (HTTP 429) : le site limite les appels du Worker, réessaie dans quelques minutes";
+    if (c === 403 || c === 401) return "accès refusé (HTTP " + c + ") : le site bloque le Worker";
+    if (c === 404 || c === 410) return "adresse introuvable (HTTP " + c + ") : le site a changé ou retiré cette API";
+    if (c >= 500) return "le site est en panne (HTTP " + c + ") : le problème vient du site, pas de l'appli";
+    return "le site a refusé la demande (HTTP " + c + ")";
+  }
+  if (/timeout|timed out|abort/i.test(msg) || (e && (e.name === "TimeoutError" || e.name === "AbortError"))) {
+    return "le site n'a pas répondu à temps (plus de 8 s)";
+  }
+  if (/aucune|non reconnu|structure/i.test(msg)) return "le site répond mais son format a changé : " + msg;
+  return msg || "erreur inconnue";
+}
+
+// Dernier résultat de chaque source, gardé en mémoire du Worker (sans KV).
+// - moins de 15 min : on le réutilise sans rappeler le site (évite les 429)
+// - si le site échoue : on réaffiche la dernière copie (jusqu'à 6 h) avec la cause
+const MEMOIRE_SOURCES = new Map();
+const FRAIS_MS = 15 * 60 * 1000;
+const SECOURS_MS = 6 * 3600 * 1000;
+
+async function avecMemoireSource(nom, fn) {
+  const copie = MEMOIRE_SOURCES.get(nom);
+  const age = copie ? Date.now() - copie.le : Infinity;
+  if (copie && age < FRAIS_MS) return { offres: copie.offres, note: null };
+  try {
+    const offres = await fn();
+    MEMOIRE_SOURCES.set(nom, { le: Date.now(), offres });
+    return { offres, note: null };
+  } catch (e) {
+    const cause = expliquerErreur(nom, e);
+    if (copie && copie.offres.length && age < SECOURS_MS) {
+      return { offres: copie.offres, note: "copie d'il y a " + Math.max(1, Math.round(age / 60000)) + " min, car " + cause };
+    }
+    throw new Error(cause);
+  }
+}
+
 async function gererJobs(request, ctx) {
   const cache = caches.default;
   const cacheKey = new Request(request.url, request);
@@ -571,18 +629,18 @@ async function gererJobs(request, ctx) {
     { nom: "Mansa Talents",  fn: recupererMansaTalents },
   ];
 
-  const resultats = await Promise.allSettled(sources.map((src) => src.fn()));
+  const resultats = await Promise.allSettled(sources.map((src) => avecMemoireSource(src.nom, src.fn)));
 
   const parSource = {};
   const diagnostic = [];
   resultats.forEach((r, i) => {
     const nom = sources[i].nom;
     if (r.status === "fulfilled") {
-      parSource[nom] = r.value;
-      diagnostic.push({ source: nom, compte: r.value.length, erreur: null });
+      parSource[nom] = r.value.offres;
+      diagnostic.push({ source: nom, compte: r.value.offres.length, erreur: null, note: r.value.note });
     } else {
       parSource[nom] = [];
-      diagnostic.push({ source: nom, compte: 0, erreur: String(r.reason) });
+      diagnostic.push({ source: nom, compte: 0, erreur: (r.reason && r.reason.message) || String(r.reason) });
     }
   });
 
