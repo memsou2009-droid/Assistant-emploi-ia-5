@@ -467,6 +467,89 @@ async function recupererGoAfricaOnline() {
   return [...trouvees.values()];
 }
 
+// ============================================================
+// Mansa Talents (Guinée) : pas d'API, on lit la liste publique /offres-emploi
+// (14 pages ; on en lit 3). Chaque carte : titre, entreprise, ville, contrat,
+// expérience, études, date de publication.
+// ============================================================
+// Échelle de script.js : 1 sans diplôme, 2 BEPC, 3 Bac, 4 Bac+2, 5 Bac+3, 6 Bac+4/5, 7 Doctorat
+const NIVEAUX_MANSA = [
+  ["sans diplome", 1], ["bepc", 2], ["brevet", 2], ["baccalaureat", 3],
+  ["bac +2", 4], ["bts", 4], ["bac +3", 5], ["bac +4", 6], ["bac +5", 6], ["doctorat", 7],
+];
+
+// Échelle de script.js : 1 débutant, 2 junior, 3 confirmé, 4 senior
+function niveauExperienceMansa(texte) {
+  const t = (texte || "").toLowerCase();
+  if (/aucune|moins de 1/.test(t)) return 1;
+  const n = (t.match(/\d+/) || [])[0];
+  if (!n) return 0;
+  const a = Number(n);
+  return a >= 5 ? 4 : a >= 3 ? 3 : a >= 1 ? 2 : 1;
+}
+
+function niveauDepuisMansa(texte) {
+  const t = (texte || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  for (const [cle, valeur] of NIVEAUX_MANSA) if (t.includes(cle)) return valeur;
+  return 0;
+}
+
+async function recupererMansaTalents() {
+  const base = "https://mansatalents.com/offres-emploi";
+  const pages = [base, base + "?page=2", base + "?page=3"];
+  const reponses = await Promise.allSettled(pages.map(async (page) => {
+    const res = await fetchAvecDelai(page, { headers: enTetesNavigateur(base) });
+    if (!res.ok) throw new Error("Mansa Talents HTTP " + res.status + " (" + page + ")");
+    return res.text();
+  }));
+
+  const trouvees = new Map();
+  let derniereErreur = null;
+  for (const r of reponses) {
+    if (r.status !== "fulfilled") { derniereErreur = r.reason; continue; }
+    for (const m of r.value.matchAll(/<a\b[^>]*href=["'](?:https?:\/\/mansatalents\.com)?(\/offres-emploi\/([^"'#?\s\/]+))["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+      const [, chemin, slug, interieur] = m;
+      if (trouvees.has(chemin)) continue;
+
+      // Texte de la carte, découpé à chaque balise : titre, entreprise, ville, contrat…
+      const morceaux = interieur
+        .replace(/<[^>]*>/g, "|")
+        .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#0?39;|&apos;/g, "'")
+        .split("|").map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
+      if (morceaux.length < 3) continue; // ce n'est pas une carte d'offre
+
+      const iExp = morceaux.findIndex((s) => /^Exp[ée]rience\s*:/i.test(s));
+      const avant = iExp > 0 ? morceaux.slice(0, iExp) : morceaux.slice(0, 4);
+      const valeur = (re) => (morceaux.find((s) => re.test(s)) || "").replace(/^[^:]*:\s*/, "");
+      const experience = valeur(/^Exp[ée]rience\s*:/i);
+      const etudes = valeur(/^[ÉE]tudes\s*:/i);
+      const contrat = avant.find((s, i) => i >= 2 && /^(CDI|CDD|Stage|Freelance|Alternance|Volontariat)$/i.test(s)) || "";
+      const ville = avant.slice(2).find((s) => s !== contrat) || "";
+      const etranger = /qu[ée]bec|paris|mali|canada|france/i.test(ville);
+      const metier = avant[0] || titreDepuisSlug(slug.replace(/-(job-[0-9a-f]+|mt-\d+-\d+-\d+)$/i, ""));
+
+      trouvees.set(chemin, {
+        metier,
+        entreprise: avant[1] || "Non précisé",
+        lieu: ville ? (etranger ? ville : ville + ", Guinée") : "Guinée",
+        remote: false,
+        mode: "site",
+        contact: "https://mansatalents.com" + chemin,
+        niveauDiplome: niveauDepuisMansa(etudes),
+        niveauExperience: niveauExperienceMansa(experience),
+        dateLimite: null, // la liste ne donne pas de date limite
+        documents: ["CV", "Lettre de motivation"],
+        source: "Mansa Talents",
+        tags: [etranger ? "" : "guinée conakry", contrat, "expérience " + experience, etudes].join(" ").toLowerCase(),
+      });
+    }
+  }
+  if (trouvees.size === 0) {
+    throw derniereErreur || new Error("Mansa Talents : aucune annonce repérée (structure du site changée ?)");
+  }
+  return [...trouvees.values()];
+}
+
 async function gererJobs(request, ctx) {
   const cache = caches.default;
   const cacheKey = new Request(request.url, request);
@@ -485,6 +568,7 @@ async function gererJobs(request, ctx) {
     { nom: "The Muse",       fn: recupererTheMuse },
     { nom: "ProGigFinder",   fn: recupererProGigFinder },
     { nom: "GoAfricaOnline", fn: recupererGoAfricaOnline },
+    { nom: "Mansa Talents",  fn: recupererMansaTalents },
   ];
 
   const resultats = await Promise.allSettled(sources.map((src) => src.fn()));
@@ -513,7 +597,7 @@ async function gererJobs(request, ctx) {
   ]);
 
   // Afrique / Guinée en tête de liste (offres locales prioritaires)
-  offres = parSource["GoAfricaOnline"].concat(parSource["ProGigFinder"], recupererGuinee(), offres);
+  offres = parSource["Mansa Talents"].concat(parSource["GoAfricaOnline"], parSource["ProGigFinder"], recupererGuinee(), offres);
   offres = dedupliquer(offres);
 
   const reponse = jsonResponse({
