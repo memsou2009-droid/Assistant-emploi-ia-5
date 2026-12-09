@@ -44,23 +44,24 @@ const OFFRES_GUINEE = [
 
 // Détecte une adresse email dans un texte ; sinon renvoie l'URL par défaut.
 // 🎓 Détecte le niveau de diplôme demandé dans un texte d'offre.
-// 0 = non précisé, 1 = sans diplôme / Bac, 2 = Bac+2 (BTS, DUT, DTS),
-// 3 = Licence (Bac+3), 4 = Master et plus (Bac+4/5, Ingénieur, Doctorat).
+// 0 = non précisé, 1 = sans diplôme/primaire, 2 = BEPC, 3 = Bac,
+// 4 = Bac+2, 5 = Licence (Bac+3), 6 = Master/Ingénieur, 7 = Doctorat.
 // Si plusieurs niveaux sont cités (« BTS ou Licence »), on retient le plus
 // bas pour ne pas masquer une offre à tort (sauf plusHaut = true).
 function detecterNiveauDiplome(texte, plusHaut) {
-  const t = (texte || "").toLowerCase().normalize("NFD")
+  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
-  if (!t) return 0;
+  if (!t.trim()) return 0;
   const niveaux = [];
-  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|ph\.?d\b|doctorat|doctorate|bac\s*\+\s*[4-8]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(4);
+  if (/\b(ph\.?d\b|doctorat|doctorate|bac\s*\+\s*8)/.test(t)) niveaux.push(7);
+  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|\bmaster\b|m\.?sc\b|mba\b|bac\s*\+\s*[4-7]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(6);
   if (/\b(bachelor|b\.?sc\b|bac\s*\+\s*3\b)/.test(t)
-      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(3);
-  if (/\b(bts\b|dut\b|dts\b|deug\b|bac\s*\+\s*2\b|associate'?s?\s+degree|technicien\s+specialise|diplome de technicien|higher national diploma|hnd\b)/.test(t)) niveaux.push(2);
-  if (/\b(sans diplome|no degree|no formal education|bepc|niveau bac\b|baccalaureat|high school|ged\b|secondary school)/.test(t)
-      || /\bbac\b(?!\s*\+)/.test(t)) niveaux.push(1);
-  // Formule générique (« degree required ») : seulement si aucun diplôme précis n'est cité.
-  if (!niveaux.length && /\b(degree\s+(in|required|is required)|university degree|college degree|diplome universitaire|undergraduate)/.test(t)) niveaux.push(3);
+      || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(5);
+  if (/\b(bts\b|dut\b|dts\b|deug\b|bac\s*\+\s*2\b|associate'?s?\s+degree|technicien\s+specialise|diplome de technicien|higher national diploma|hnd\b)/.test(t)) niveaux.push(4);
+  if (/\b(baccalaureat|high school|ged\b|secondary school|niveau bac\b)/.test(t) || /\bbac\b(?!\s*\+)/.test(t)) niveaux.push(3);
+  if (/\b(bepc|brevet des colleges|middle school)/.test(t)) niveaux.push(2);
+  if (/\b(sans diplome|aucun diplome|no degree|no diploma|no formal education|niveau primaire|primary school|certificat d'etudes primaires)/.test(t)) niveaux.push(1);
+  if (!niveaux.length && /\b(degree\s+(in|required|is required)|university degree|college degree|diplome universitaire|undergraduate)/.test(t)) niveaux.push(5);
   if (!niveaux.length) return 0;
   return plusHaut ? Math.max(...niveaux) : Math.min(...niveaux);
 }
@@ -105,6 +106,12 @@ function dateIso(v) {
   let d = typeof v === "number" ? new Date(v < 1e12 ? v * 1000 : v) : new Date(v);
   if (isNaN(d.getTime())) return null;
   return d.toISOString().slice(0, 10);
+}
+
+function detecterFrais(texte) {
+  const t = (texte || "").replace(/<[^>]*>/g, " ").toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'");
+  return /(frais d'inscription|frais de dossier|frais de recrutement|frais de candidature|frais de formation|payer pour (?:postuler|candidater)|paiement (?:obligatoire|requis|prealable)|registration fee|application fee|recruitment fee|training fee|pay (?:a |an )?(?:small )?(?:fee|deposit)|deposit required|achat (?:obligatoire )?(?:d'une|de la|du) (?:formation|kit)|(?:purchase|buy) (?:a |the )?(?:training|course|starter kit)|western union|moneygram|send (?:us )?(?:money|a payment))/.test(t);
 }
 
 function detecterModeEnvoi(texte, urlParDefaut) {
@@ -1477,7 +1484,7 @@ async function gererDeepSearch(request, ctx, env) {
 
   // Cache 6 h par métier : évite de refaire (et de payer) la même recherche
   const cache = caches.default;
-  const cleCache = new Request("https://cache.local/deep-search?z=" + zone + "&p=" + encodeURIComponent(paysDemande.toLowerCase()) + "&m=" + encodeURIComponent(metier.toLowerCase()));
+  const cleCache = new Request("https://cache.local/deep-search-v2?z=" + zone + "&p=" + encodeURIComponent(paysDemande.toLowerCase()) + "&m=" + encodeURIComponent(metier.toLowerCase()));
   const enCache = await cache.match(cleCache);
   if (enCache) return enCache;
 
@@ -1529,7 +1536,14 @@ async function gererDeepSearch(request, ctx, env) {
     if (a.est_offre !== true || !a.metier) { rejets.push({ etape: "rejet : " + nom, compte: "pas une annonce précise" }); return; }
     if ((Number(a.pertinence) || 0) < 40) { rejets.push({ etape: "rejet : " + nom, compte: "pertinence " + (Number(a.pertinence) || 0) + "/100" }); return; }
     const texteComplet = p.titre + " " + p.texte;
-    const { mode, contact, niveauDiplome, dateLimite } = detecterModeEnvoi(texteComplet, p.url);
+    const { mode, contact, niveauDiplome: niveauDetecte, dateLimite } = detecterModeEnvoi(texteComplet, p.url);
+    const niveauDiplome = String(a.diplome || "").trim()
+      ? (detecterNiveauDiplome(a.diplome) || niveauDetecte)
+      : niveauDetecte;
+    if (detecterFrais(texteComplet)) {
+      rejets.push({ etape: "rejet : " + nom, compte: "frais de candidature/recrutement détectés" });
+      return;
+    }
     const dateFinale = dateLimite || (/^\d{4}-\d{2}-\d{2}$/.test(a.date_limite || "") ? a.date_limite : null);
     if (dateFinale && dateFinale < new Date().toISOString().slice(0, 10)) { rejets.push({ etape: "rejet : " + nom, compte: "expirée le " + dateFinale }); return; }
     const estGuinee = /guin[ée]e|conakry|\.gn(\/|$)/i.test((a.lieu || "") + " " + p.url + " " + p.titre) && !/[ée]quatoriale|bissau/i.test((a.lieu || "") + " " + p.titre);
