@@ -1172,7 +1172,7 @@ function detecterNiveauDiplome(texte, plusHaut) {
   if (!t.trim()) return 0;
   const niveaux = [];
   if (/\b(ph\.?d\b|doctorat|doctorate|bac\s*\+\s*8)/.test(t)) niveaux.push(7);
-  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|m\.?sc\b|mba\b|bac\s*\+\s*[4-7]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(6);
+  if (/\b(master'?s?\s+(degree|of|en|in)\b|masters?\s+degree|master\s+[12]\b|\bmaster\b|m\.?sc\b|mba\b|bac\s*\+\s*[4-7]|diplome d'ingenieur|ingenieur d'etat|grande ecole)/.test(t)) niveaux.push(6);
   if (/\b(bachelor|b\.?sc\b|bac\s*\+\s*3\b)/.test(t)
       || /(?<!driving )(?<!driver's )\blicence\b(?!\s+(de conduire|professionnelle de transport))/.test(t)) niveaux.push(5);
   if (/\b(bts\b|dut\b|dts\b|deug\b|bac\s*\+\s*2\b|associate'?s?\s+degree|technicien\s+specialise|diplome de technicien|higher national diploma|hnd\b)/.test(t)) niveaux.push(4);
@@ -1474,10 +1474,14 @@ function retenirOffresDuProfil(profil){
     let filtrerParNiveau = niveauProfil > 0 && filtreNiveauActif();
     let avant = offres.length;
 
-    offres = offres.filter(o =>
-        o.source === "Ajout manuel" ||
-        ((o.deep || pertinents.has(o.id)) && !o.frais && offreAccessibleProfil(o, profil) && (!filtrerParNiveau || offreAccessible(o, niveauProfil)))
-    );
+    offres = offres.filter(o => {
+        const texteOffre = [o.metier, o.entreprise, o.lieu, o.tags, o.resume, o.description].filter(Boolean).join(" ");
+        if (o.frais === true || detecterFrais(texteOffre)) return false;
+        if (o.source === "Ajout manuel") return true;
+        return (o.deep || pertinents.has(o.id)) &&
+            offreAccessibleProfil(o, profil) &&
+            (!filtrerParNiveau || offreAccessible(o, niveauProfil));
+    });
 
     try{
         localStorage.setItem("offresDynamiques", JSON.stringify(offres.filter(o => o.dateAjout)));
@@ -1597,6 +1601,11 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     // 🎓 On masque les offres qui demandent un diplôme supérieur à celui du
     // profil (les offres sans niveau précisé restent visibles).
     filtrees = filtrees.filter(offreEncoreValable);
+    const avantFiltreFrais = filtrees.length;
+    filtrees = filtrees.filter(o => !detecterFrais(
+        [o.metier, o.entreprise, o.lieu, o.tags, o.resume, o.description].filter(Boolean).join(" ")
+    ));
+    const nombreMasqueesFrais = avantFiltreFrais - filtrees.length;
 
     let niveauProfil = niveauEtudesProfil(profil);
     let filtrerParNiveau = niveauProfil > 0 && filtreNiveauActif();
@@ -1703,6 +1712,7 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     ) +
     (nombreMasquees ? `🎓 ${nombreMasquees} offre(s) masquée(s) car elles demandent un diplôme supérieur au vôtre.<br><br>` : ``) +
     (nombreMasqueesExperience ? `🎚️ ${nombreMasqueesExperience} offre(s) masquée(s) car elles demandent plus d'expérience que vous, ou sont réservées à un autre pays.<br><br>` : ``) +
+    (nombreMasqueesFrais ? `🚫 ${nombreMasqueesFrais} offre(s) écartée(s) car des frais de candidature/recrutement sont détectés.<br><br>` : ``) +
     (retirees ? `🎯 ${retirees} offre(s) retirée(s) car elles ne correspondent pas à votre profil.<br><br>` : ``) +
     `📋 Détail par source :<br>${ligneDiagnostic}<br><br>Analyse en cours...`;
 
