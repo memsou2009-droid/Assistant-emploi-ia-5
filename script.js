@@ -60,6 +60,15 @@ function estOffreEssai(o){
     } catch(e) {}
 })();
 
+// 🧹 Nettoyage unique : anciennes offres enregistrées sans date limite
+(function purgerOffresSansDate(){
+    try {
+        if(localStorage.getItem("purgeDates_v1")) return;
+        localStorage.removeItem("offresDynamiques");
+        localStorage.setItem("purgeDates_v1", "1");
+    } catch(e) {}
+})();
+
 (function chargerOffresDynamiquesInitiales(){
     let precedentes = JSON.parse(localStorage.getItem("offresDynamiques")) || [];
     let encoreValides = precedentes.filter(offreEncoreValable);
