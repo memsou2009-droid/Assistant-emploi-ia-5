@@ -112,6 +112,46 @@ function allerA(idSection){
 }
 
 
+// 🔔 Fenêtre de notification avec un bouton OK : dirige vers le résultat
+// affiché dans l'onglet Assistant (ex. CV traduit depuis l'onglet Documents).
+function proposerVoirDansAssistant(message){
+
+    let ancien = document.getElementById("notifVoirAssistant");
+    if(ancien) ancien.remove();
+
+    if(!document.getElementById("styleNotifVoirAssistant")){
+        let style = document.createElement("style");
+        style.id = "styleNotifVoirAssistant";
+        style.textContent = `
+        #notifVoirAssistant{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(0,0,0,.45);z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;}
+        #notifVoirAssistant .notif-boite{background:#fff;color:#222;border-radius:14px;padding:20px;max-width:340px;width:100%;text-align:center;box-shadow:0 8px 30px rgba(0,0,0,.3);font-size:16px;line-height:1.4;}
+        #notifVoirAssistant button{margin-top:16px;padding:10px 28px;font-size:16px;border:none;border-radius:10px;background:#1976d2;color:#fff;}
+        `;
+        document.head.appendChild(style);
+    }
+
+    let fenetre = document.createElement("div");
+    fenetre.id = "notifVoirAssistant";
+    fenetre.innerHTML = `
+    <div class="notif-boite">
+    <p>${message}</p>
+    <button type="button" id="boutonOkVoirAssistant">OK</button>
+    </div>
+    `;
+    document.body.appendChild(fenetre);
+
+    document.getElementById("boutonOkVoirAssistant").onclick = function(){
+        fenetre.remove();
+        afficherOnglet("assistant");
+        let cible = document.getElementById("contenuDocument");
+        if(cible){
+            cible.scrollIntoView({behavior:"smooth", block:"start"});
+        }
+    };
+
+}
+
+
 // ===========================================================
 // 🗂️ NAVIGATION PAR ONGLETS
 // ===========================================================
@@ -4814,6 +4854,16 @@ async function genererCVAutomatique(langue, silencieux){
     // la navigation, pour ne pas basculer d'onglet et masquer les boutons
     // "Continuer" / "Ajouter ce document" qui doivent rester visibles.
     if(silencieux){
+        return;
+    }
+
+    // Traduction lancée depuis l'onglet Documents : le résultat s'affiche
+    // dans l'onglet Assistant, donc on prévient l'utilisateur avec un bouton OK.
+    let sectionDocs = document.getElementById("documents");
+    if(sectionDocs && sectionDocs.style.display !== "none"){
+        proposerVoirDansAssistant(
+            "✅ Votre CV est prêt" + (langue !== "fr" ? " (" + langue.toUpperCase() + ")" : "") + ".<br>Appuyez sur OK pour le voir dans l'onglet Assistant."
+        );
         return;
     }
 
