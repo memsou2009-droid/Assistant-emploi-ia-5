@@ -1383,7 +1383,7 @@ function echapperHtmlOffre(t){
 
 function garantirSectionOffres(id, titre, aide){
   if(document.getElementById(id)) return;
-  let ancre = document.getElementById("offresAnciennes");
+  let ancre = document.getElementById("offresNouvelles");
   if(ancre) ancre = ancre.closest("details.section-offres") || ancre;
   if(!ancre || !ancre.parentNode) return;
   let bloc = document.createElement("div");
@@ -1393,14 +1393,10 @@ function garantirSectionOffres(id, titre, aide){
 
 function afficherSectionsNiveau(){
   let np = niveauProfilCourant();
-  garantirSectionOffres("offresAccessibles", "🌱 Opportunités accessibles",
-    "Offres ouvertes aux débutants ou avec formation sur place, sans diplôme précisé.");
   garantirSectionOffres("offresAVerifier", "🔍 Niveau d'études à vérifier",
     "Ces offres ne précisent pas le diplôme exigé : lisez l'annonce avant de postuler.");
   rendreSectionRepliable("offresAVerifier", offres.filter(o => !o.nouvelle && categorieOffre(o, np) === "B"),
     (o) => construireCarteOffre(o), "Aucune offre à vérifier pour le moment.");
-  rendreSectionRepliable("offresAccessibles", offres.filter(o => !o.nouvelle && categorieOffre(o, np) === "C"),
-    (o) => construireCarteOffre(o), "Aucune opportunité accessible pour le moment.");
 }
 
 // ⏳ Validité d'une offre : si la date limite de dépôt a été retrouvée sur le
@@ -2447,12 +2443,8 @@ window.addEventListener("popstate", () => {
 // d'un simple appui sur le titre.
 //////////////////////////////////////////////////////
 const SECTIONS_OFFRES = {
-  offresNouvelles:    { titre: "🆕 Nouvelles offres",           ouverte: true },
-  offresRecommandees: { titre: "✨ Recommandées pour vous",     ouverte: true },
+  offresNouvelles:    { titre: "💼 Offres",                     ouverte: true },
   offresGuinee:       { titre: "📍 Offres en Guinée",           ouverte: true },
-  offresRemote:       { titre: "🌍 Télétravail",                ouverte: false },
-  offresAnciennes:    { titre: "📂 Autres offres",              ouverte: false },
-  offresAccessibles:  { titre: "🌱 Opportunités accessibles",   ouverte: false },
   offresAVerifier:    { titre: "🔍 Niveau d'études à vérifier", ouverte: false }
 };
 
@@ -2646,7 +2638,7 @@ function estOffreGuinee(o){
 
 function garantirZoneGuinee(){
     if(document.getElementById("offresGuinee")) return;
-    let ancre = document.getElementById("offresRemote");
+    let ancre = document.getElementById("offresNouvelles");
     if(ancre) ancre = ancre.closest("details.section-offres") || ancre;
     if(!ancre || !ancre.parentNode) return;
     let bloc = document.createElement("div");
@@ -2739,8 +2731,9 @@ function afficherToutesLesOffres(resultats){
     // Toute offre nouvelle (télétravail, recommandée ou autre) est listée ici
     // et UNIQUEMENT ici : elle n'apparaît dans aucune autre section.
     let npTous = niveauProfilCourant();
-    let nouvelles = offres.filter(o => o.nouvelle);
-    let anciennes = offres.filter(o => !o.nouvelle && !o.remote && !estOffreGuinee(o) && !idsRecommandees.has(o.id) && categorieOffre(o, npTous) === "A");
+    // Liste unique « Offres » : les nouvelles + toutes les autres offres
+    // (sauf celles de la section Guinée et celles « à vérifier »).
+    let nouvelles = offres.filter(o => o.nouvelle || (!estOffreGuinee(o) && categorieOffre(o, npTous) !== "B"));
 
     rendreSectionRepliable(
         "offresNouvelles",
@@ -2751,14 +2744,7 @@ function afficherToutesLesOffres(resultats){
                      : cat === "C" ? `<p><small>🌱 Offre ouverte aux débutants.</small></p>` : "";
             return note + construireCarteOffre(o);
         },
-        "Aucune nouvelle offre pour le moment — relancez une recherche."
-    );
-
-    rendreSectionRepliable(
-        "offresAnciennes",
-        anciennes,
-        (o) => construireCarteOffre(o),
-        "Aucune autre offre disponible pour le moment."
+        "Aucune offre pour le moment — relancez une recherche."
     );
 
     afficherOffresGuinee();
