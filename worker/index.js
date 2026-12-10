@@ -665,6 +665,10 @@ async function gererJobs(request, ctx) {
   offres = parSource["Mansa Talents"].concat(parSource["GoAfricaOnline"], parSource["ProGigFinder"], recupererGuinee(), offres);
   offres = dedupliquer(offres);
 
+  // Retire les offres dont la date limite est dépassée
+  const aujourdhui = new Date().toISOString().slice(0, 10);
+  offres = offres.filter((o) => !o.dateLimite || o.dateLimite >= aujourdhui);
+
   const reponse = jsonResponse({
     genereLe: new Date().toISOString(),
     total: offres.length,
@@ -1417,7 +1421,10 @@ async function lirePage(url) {
   if (!res.ok) throw new Error("HTTP " + res.status);
   const type = res.headers.get("content-type") || "";
   if (!/text\/html|text\/plain|xhtml/i.test(type)) throw new Error("type non lisible : " + type);
-  return nettoyerHtml((await res.text()).slice(0, 400000)).slice(0, 4500);
+  const complet = nettoyerHtml((await res.text()).slice(0, 400000));
+  const dl = detecterDateLimite(complet);
+  const texte = complet.length > 4500 ? complet.slice(0, 3200) + " ... " + complet.slice(-1300) : complet;
+  return (dl ? "Date limite : " + dl + ". " : "") + texte;
 }
 
 function extraireJsonIA(sortie) {
@@ -1484,7 +1491,7 @@ async function gererDeepSearch(request, ctx, env) {
 
   // Cache 6 h par métier : évite de refaire (et de payer) la même recherche
   const cache = caches.default;
-  const cleCache = new Request("https://cache.local/deep-search-v2?z=" + zone + "&p=" + encodeURIComponent(paysDemande.toLowerCase()) + "&m=" + encodeURIComponent(metier.toLowerCase()));
+  const cleCache = new Request("https://cache.local/deep-search-v3?z=" + zone + "&p=" + encodeURIComponent(paysDemande.toLowerCase()) + "&m=" + encodeURIComponent(metier.toLowerCase()));
   const enCache = await cache.match(cleCache);
   if (enCache) return enCache;
 
