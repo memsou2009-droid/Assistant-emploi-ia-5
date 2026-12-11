@@ -1583,6 +1583,55 @@ async function gererDeepSearch(request, ctx, env) {
   return corps;
 }
 
+// 💳 /api/credits — CRÉDITS TAVILY RESTANTS (compteur affiché dans l'appli)
+// Interroge GET https://api.tavily.com/usage (limité à 10 requêtes / 10 min
+// par Tavily, donc réponse gardée 5 minutes en cache ; ?force=1 l'ignore).
+const CREDITS_PAR_RECHERCHE_APPROFONDIE = 8; // 8 requêtes « basic » = 8 crédits
+
+async function gererCredits(request, env, ctx) {
+  const cle = env && env.TAVILY_API_KEY;
+  if (!cle) return jsonResponse({ configure: false });
+
+  const forcer = new URL(request.url).searchParams.get("force") === "1";
+  const cache = caches.default;
+  const cleCache = new Request("https://cache.interne/tavily-usage");
+
+  if (!forcer) {
+    const enCache = await cache.match(cleCache);
+    if (enCache) return new Response(enCache.body, { status: 200, headers: enCache.headers });
+  }
+
+  let res;
+  try {
+    res = await fetch("https://api.tavily.com/usage", {
+      headers: { Authorization: "Bearer " + cle },
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (e) {
+    return jsonResponse({ configure: true, erreur: "Tavily injoignable" });
+  }
+  if (!res.ok) return jsonResponse({ configure: true, erreur: "HTTP " + res.status });
+
+  const d = await res.json();
+  const compte = d.account && d.account.plan_limit != null ? d.account : d.key || {};
+  const utilise = compte.plan_usage != null ? compte.plan_usage : compte.usage;
+  const limite = compte.plan_limit != null ? compte.plan_limit : compte.limit;
+  if (utilise == null || limite == null) return jsonResponse({ configure: true, erreur: "Réponse inattendue" });
+
+  const restant = Math.max(0, limite - utilise);
+  const rep = jsonResponse({
+    configure: true,
+    utilise,
+    limite,
+    restant,
+    plan: (d.account && d.account.current_plan) || null,
+    recherchesRestantes: Math.floor(restant / CREDITS_PAR_RECHERCHE_APPROFONDIE),
+  });
+  rep.headers.set("Cache-Control", "public, max-age=300");
+  ctx.waitUntil(cache.put(cleCache, rep.clone()));
+  return rep;
+}
+
 export default {
   async fetch(request, env, ctx) {
     ENV_AI = env.AI || null;
@@ -1613,6 +1662,9 @@ export default {
       }
       if (url.pathname === "/api/deep-search" && request.method === "POST") {
         return await gererDeepSearch(request, ctx, env);
+      }
+      if (url.pathname === "/api/credits" && request.method === "GET") {
+        return await gererCredits(request, env, ctx);
       }
       if (url.pathname === "/api/score" && request.method === "POST") {
         return await gererScore(request);
