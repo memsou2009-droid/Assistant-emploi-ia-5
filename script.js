@@ -2692,6 +2692,7 @@ function garantirZoneGuinee(){
     if(!ancre || !ancre.parentNode) return;
     let bloc = document.createElement("div");
     bloc.innerHTML = htmlBoutonRechercheApprofondie() + `<h2>📍 Offres en Guinée</h2><div id="offresGuinee"></div>`;
+    chargerCompteurCredits(false);
     ancre.parentNode.insertBefore(bloc, ancre);
 }
 
@@ -2714,7 +2715,35 @@ function afficherOffresGuinee(){
 
 function htmlBoutonRechercheApprofondie(){
     return `<div id="blocRechercheApprofondie"><button type="button" id="boutonRechercheApprofondie" onclick="lancerRechercheApprofondie()">🔎 Recherche approfondie IA (Guinée)</button>` +
-        `<p id="statutRechercheApprofondie"><small>L'IA cherche sur le web, lit les annonces et garde celles qui vous correspondent. Cela peut prendre 30 à 60 secondes.</small></p></div>`;
+        `<p id="statutRechercheApprofondie"><small>L'IA cherche sur le web, lit les annonces et garde celles qui vous correspondent. Cela peut prendre 30 à 60 secondes.</small></p>` +
+        `<p id="compteurCredits"></p></div>`;
+}
+
+// 💳 Compteur de crédits de recherche (Tavily : 1 000 crédits gratuits par mois)
+let creditsMemo = null, creditsMemoHeure = 0;
+async function chargerCompteurCredits(forcer){
+    let el = document.getElementById("compteurCredits");
+    if(!el) return;
+    try{
+        let d = creditsMemo;
+        if(forcer || !d || Date.now() - creditsMemoHeure > 300000){
+            let r = await fetch(URL_WORKER_API + "/api/credits" + (forcer ? "?force=1" : ""), { signal: AbortSignal.timeout(10000) });
+            d = await r.json();
+            creditsMemo = d; creditsMemoHeure = Date.now();
+            el = document.getElementById("compteurCredits");
+            if(!el) return;
+        }
+        if(!d.configure || d.erreur || d.limite == null){ el.innerHTML = ""; return; }
+        let msg = `💳 Crédits de recherche : <b>${d.restant}</b> / ${d.limite} restants ce mois-ci (environ ${d.recherchesRestantes} recherches approfondies)`;
+        if(d.restant <= 0){
+            msg = `⚠️ Crédits épuisés pour ce mois-ci : la recherche utilise un moteur de secours, moins précis. Ils reviennent le mois prochain.`;
+        } else if(d.recherchesRestantes <= 5){
+            msg = `⚠️ ` + msg + ` — bientôt épuisés.`;
+        }
+        el.innerHTML = "<small>" + msg + "</small>";
+    }catch(e){
+        el.innerHTML = "";
+    }
 }
 
 async function lancerRechercheApprofondie(){
@@ -2762,6 +2791,7 @@ async function lancerRechercheApprofondie(){
         if(statut) statut.innerHTML = "❌ La recherche approfondie a échoué (" + e.message + "). Réessayez dans un moment.";
     }finally{
         if(bouton) bouton.disabled = false;
+        chargerCompteurCredits(true);
     }
 }
 
