@@ -2736,9 +2736,12 @@ async function chargerCompteurCredits(forcer){
         if(!d.configure || d.erreur || d.limite == null){ el.innerHTML = ""; return; }
         let msg = `💳 Crédits de recherche : <b>${d.restant}</b> / ${d.limite} restants ce mois-ci (environ ${d.recherchesRestantes} recherches approfondies)`;
         if(d.restant <= 0){
-            msg = `⚠️ Crédits épuisés pour ce mois-ci : la recherche utilise un moteur de secours, moins précis. Ils reviennent le mois prochain.`;
+            msg = `⚠️ Crédits Tavily épuisés pour ce mois-ci : la recherche passe automatiquement aux moteurs de secours (Exa, Firecrawl). Ils reviennent le mois prochain.`;
         } else if(d.recherchesRestantes <= 5){
             msg = `⚠️ ` + msg + ` — bientôt épuisés.`;
+        }
+        if(d.firecrawl && d.firecrawl.restant != null){
+            msg += `<br>🔥 Secours Firecrawl : <b>${d.firecrawl.restant}</b>` + (d.firecrawl.limite != null ? ` / ${d.firecrawl.limite}` : ``) + ` crédits restants`;
         }
         el.innerHTML = "<small>" + msg + "</small>";
     }catch(e){
