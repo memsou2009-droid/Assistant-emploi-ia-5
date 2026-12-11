@@ -1307,7 +1307,7 @@ async function gererDocTexte(request) {
 // 🔎 /api/deep-search — RECHERCHE APPROFONDIE PAR IA (Guinée)
 // ============================================================
 // 1) Lance plusieurs recherches web ciblées (Tavily si la variable secrète
-//    TAVILY_API_KEY est définie, sinon Brave si BRAVE_API_KEY, sinon DuckDuckGo).
+//    TAVILY_API_KEY est définie ; si Tavily échoue : Exa, puis Firecrawl, puis Brave, puis DuckDuckGo).
 // 2) Télécharge les meilleures pages de résultats.
 // 3) Workers AI lit chaque page et en extrait l'offre (poste, employeur,
 //    lieu, diplôme, date limite, contact) et juge sa pertinence pour le profil.
@@ -1375,23 +1375,66 @@ async function chercherTavily(requete, cle) {
     body: JSON.stringify({ query: requete, search_depth: "basic", max_results: 10 }),
     signal: AbortSignal.timeout(10000),
   });
-  if (!res.ok) throw new Error("Tavily HTTP " + res.status);
+  if (!res.ok) throw Object.assign(new Error("Tavily HTTP " + res.status), { statut: res.status });
   const data = await res.json();
   return (data.results || []).map((r) => ({
     titre: r.title || "", url: r.url || "", extrait: nettoyerHtml(r.content || ""),
   }));
 }
 
-// Moteur de recherche : Tavily en premier ; si Tavily échoue (quota, panne),
-// on retombe sur Brave (si clé) puis DuckDuckGo.
+async function chercherExa(requete, cle) {
+  const res = await fetch("https://api.exa.ai/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-api-key": cle },
+    body: JSON.stringify({ query: requete, numResults: 10, contents: { text: { maxCharacters: 600 } } }),
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw Object.assign(new Error("Exa HTTP " + res.status), { statut: res.status });
+  const data = await res.json();
+  return (data.results || []).map((r) => ({
+    titre: r.title || "", url: r.url || "", extrait: nettoyerHtml(r.text || (r.highlights || []).join(" ") || ""),
+  }));
+}
+
+async function chercherFirecrawl(requete, cle) {
+  const res = await fetch("https://api.firecrawl.dev/v2/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer " + cle },
+    body: JSON.stringify({ query: requete, limit: 10 }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw Object.assign(new Error("Firecrawl HTTP " + res.status), { statut: res.status });
+  const data = await res.json();
+  const d = data.data;
+  const liste = Array.isArray(d) ? d : ((d && d.web) || []);
+  return liste.map((r) => ({
+    titre: r.title || "", url: r.url || "", extrait: nettoyerHtml(r.description || r.markdown || ""),
+  }));
+}
+
+// Moteurs de recherche en cascade : chacun passe la main au suivant s'il échoue
+// (crédits épuisés, clé refusée, panne). Un moteur dont les crédits sont finis
+// est mis de côté 30 minutes pour ne pas être réessayé à chaque requête.
+const MOTEURS_EN_PAUSE = {};
+const CODES_CREDITS_FINIS = [401, 402, 403, 429, 432, 433];
+
 async function chercherWeb(requete, env) {
-  const tavily = env && env.TAVILY_API_KEY;
-  const brave = env && env.BRAVE_API_KEY;
-  if (tavily) {
-    try { return { moteur: "Tavily", liste: await chercherTavily(requete, tavily) }; } catch (e) {}
-  }
-  if (brave) {
-    try { return { moteur: "Brave", liste: await chercherBrave(requete, brave) }; } catch (e) {}
+  const moteurs = [
+    { nom: "Tavily", cle: env && env.TAVILY_API_KEY, appel: chercherTavily },
+    { nom: "Exa", cle: env && env.EXA_API_KEY, appel: chercherExa },
+    { nom: "Firecrawl", cle: env && env.FIRECRAWL_API_KEY, appel: chercherFirecrawl },
+    { nom: "Brave", cle: env && env.BRAVE_API_KEY, appel: chercherBrave },
+  ];
+  for (const m of moteurs) {
+    if (!m.cle) continue;
+    if (MOTEURS_EN_PAUSE[m.nom] && Date.now() < MOTEURS_EN_PAUSE[m.nom]) continue;
+    try {
+      const liste = await m.appel(requete, m.cle);
+      return { moteur: m.nom, liste };
+    } catch (e) {
+      const statut = (e && e.statut) || Number(((e && e.message) || "").match(/HTTP (\d{3})/)?.[1]);
+      if (CODES_CREDITS_FINIS.includes(statut)) MOTEURS_EN_PAUSE[m.nom] = Date.now() + 30 * 60 * 1000;
+    }
   }
   return { moteur: "DuckDuckGo", liste: await chercherDuckDuckGo(requete) };
 }
@@ -1588,6 +1631,26 @@ async function gererDeepSearch(request, ctx, env) {
 // par Tavily, donc réponse gardée 5 minutes en cache ; ?force=1 l'ignore).
 const CREDITS_PAR_RECHERCHE_APPROFONDIE = 8; // 8 requêtes « basic » = 8 crédits
 
+// Crédits Firecrawl restants (secours n°3). Renvoie null si pas de clé ou si l'appel échoue.
+async function creditsFirecrawl(env) {
+  const cle = env && env.FIRECRAWL_API_KEY;
+  if (!cle) return null;
+  try {
+    const res = await fetch("https://api.firecrawl.dev/v2/team/credit-usage", {
+      headers: { Authorization: "Bearer " + cle },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return { erreur: "HTTP " + res.status };
+    const d = ((await res.json()).data) || {};
+    const restant = d.remainingCredits != null ? d.remainingCredits : d.remaining_credits;
+    const limite = d.planCredits != null ? d.planCredits : d.plan_credits;
+    if (restant == null) return { erreur: "Réponse inattendue" };
+    return { restant, limite: limite != null ? limite : null };
+  } catch (e) {
+    return { erreur: "injoignable" };
+  }
+}
+
 async function gererCredits(request, env, ctx) {
   const cle = env && env.TAVILY_API_KEY;
   if (!cle) return jsonResponse({ configure: false });
@@ -1626,6 +1689,7 @@ async function gererCredits(request, env, ctx) {
     restant,
     plan: (d.account && d.account.current_plan) || null,
     recherchesRestantes: Math.floor(restant / CREDITS_PAR_RECHERCHE_APPROFONDIE),
+    firecrawl: await creditsFirecrawl(env),
   });
   rep.headers.set("Cache-Control", "public, max-age=300");
   ctx.waitUntil(cache.put(cleCache, rep.clone()));
