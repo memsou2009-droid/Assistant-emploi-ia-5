@@ -1761,6 +1761,8 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     (retirees ? `🎯 ${retirees} offre(s) retirée(s) car elles ne correspondent pas à votre profil.<br><br>` : ``) +
     `📋 Détail par source :<br>${ligneDiagnostic}<br><br>Analyse en cours...`;
 
+    window.bilanRecherche = { nouvelles: nouvellesOffres, doublons: ignoreesDoublon };
+
     if(nouvellesOffres > 0){
         incrementerBadge("resultats", nouvellesOffres);
     }
@@ -2786,8 +2788,17 @@ async function lancerRechercheApprofondie(){
         if(jobs.length === 0){
             if(statut) statut.innerHTML = "😕 Aucune annonce pertinente trouvée cette fois.<br><small>" + diag + "</small>";
         } else {
-            if(statut) statut.innerHTML = `✅ ${jobs.length} annonce(s) trouvée(s) par l'IA (${data.moteur}). Vérifiez toujours l'annonce d'origine avant de postuler.`;
+            window.bilanRecherche = null;
             await genererResultatsRecherche(jobs, "Recherche IA : ✅ " + jobs.length + " offre(s)<br>" + diag, profil);
+            let bilan = window.bilanRecherche;
+            if(statut){
+                if(bilan && bilan.nouvelles === 0){
+                    statut.innerHTML = `ℹ️ Aucune nouvelle annonce cette fois : ${jobs.length} trouvée(s) par l'IA (${data.moteur}), mais déjà dans votre liste ou écartée(s) (doublon, niveau, profil).<br><small>Essayez d'autres mots-clés pour de nouveaux résultats.</small>`;
+                } else {
+                    let n = bilan ? bilan.nouvelles : jobs.length;
+                    statut.innerHTML = `✅ ${n} nouvelle(s) annonce(s) sur ${jobs.length} trouvée(s) par l'IA (${data.moteur}). Vérifiez toujours l'annonce d'origine avant de postuler.`;
+                }
+            }
         }
     }catch(e){
         console.error("Recherche approfondie :", e);
