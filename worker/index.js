@@ -1391,6 +1391,19 @@ function construireRequetesApprofondies(metier, ville, zone, pays) {
   return [...new Set(q.map((x) => x.replace(/\s+/g, " ").trim()))];
 }
 
+// 🌍 Recherche « monde, sans secteur » : aucune profession n'est demandée,
+// seulement des annonces ouvertes à un niveau Bac+2 maximum.
+function construireRequetesSansSecteur(pays) {
+  const p = (pays || "").trim();
+  const q = [
+    `job vacancy associate degree or diploma entry level apply ${p}`,
+    `offre d'emploi BTS DUT bac+2 recrutement ${p}`,
+    `entry level job opening high school diploma apply ${p}`,
+    `emploi sans diplôme recrutement ouvert à tous ${p}`,
+  ];
+  return [...new Set(q.map((x) => x.replace(/\s+/g, " ").trim()))];
+}
+
 function nettoyerHtml(html) {
   return String(html || "")
     .replace(/<(script|style|noscript|svg|nav|footer|header|form)[\s\S]*?<\/\1>/gi, " ")
@@ -1569,20 +1582,25 @@ async function gererDeepSearch(request, ctx, env) {
   let profil = {};
   try { profil = await request.json(); } catch (e) {}
   const metier = String(profil.metier || "").slice(0, 80).trim();
-  if (!metier) return jsonResponse({ erreur: "Le métier du profil est requis" }, 400);
-  // zone : "tous" (par défaut : Guinée + autres pays, un seul bouton), "guinee" ou "monde"
+  // zone : "tous" (par défaut : Guinée + autres pays), "guinee" ou "monde"
   const zoneDemandee = String(profil.zone || "tous").toLowerCase();
   const zone = ["guinee", "monde"].includes(zoneDemandee) ? zoneDemandee : "tous";
+  // Mode « sans secteur » (bouton monde) : pas de métier, seulement un niveau d'études maximum
+  const sansSecteur = zone === "monde" && profil.sansSecteur === true;
+  const niveauMax = Math.min(7, Math.max(1, Number(profil.niveauMax) || 4));
+  if (!metier && !sansSecteur) return jsonResponse({ erreur: "Le métier du profil est requis" }, 400);
   const paysDemande = String(profil.pays || "").slice(0, 40).trim();
 
   // Cache 6 h par métier : évite de refaire (et de payer) la même recherche
   const cache = caches.default;
-  const cleCache = new Request("https://cache.local/deep-search-v3?z=" + zone + "&p=" + encodeURIComponent(paysDemande.toLowerCase()) + "&m=" + encodeURIComponent(metier.toLowerCase()));
+  const cleCache = new Request("https://cache.local/deep-search-v3?z=" + zone + (sansSecteur ? "&s=" + niveauMax : "") + "&p=" + encodeURIComponent(paysDemande.toLowerCase()) + "&m=" + encodeURIComponent(metier.toLowerCase()));
   const enCache = await cache.match(cleCache);
   if (enCache) return enCache;
 
   const diagnostic = [];
-  const requetes = construireRequetesApprofondies(metier, profil.ville, zone, paysDemande);
+  const requetes = sansSecteur
+    ? construireRequetesSansSecteur(paysDemande)
+    : construireRequetesApprofondies(metier, profil.ville, zone, paysDemande);
   const moteursUtilises = new Set();
 
   // 1) Recherches web
@@ -1627,7 +1645,7 @@ async function gererDeepSearch(request, ctx, env) {
     // Zone « monde » : on écarte les offres de Guinée (elles sont dans l'autre bouton)
     if (zone === "monde" && /guin[ée]e|conakry|\.gn(\/|$)/i.test((a.lieu || "") + " " + p.url + " " + p.titre)) { rejets.push({ etape: "rejet : " + nom, compte: "offre Guinée (autre bouton)" }); return; }
     if (a.est_offre !== true || !a.metier) { rejets.push({ etape: "rejet : " + nom, compte: "pas une annonce précise" }); return; }
-    if ((Number(a.pertinence) || 0) < 40) { rejets.push({ etape: "rejet : " + nom, compte: "pertinence " + (Number(a.pertinence) || 0) + "/100" }); return; }
+    if (!sansSecteur && (Number(a.pertinence) || 0) < 40) { rejets.push({ etape: "rejet : " + nom, compte: "pertinence " + (Number(a.pertinence) || 0) + "/100" }); return; }
     const texteComplet = p.titre + " " + p.texte;
     const { mode, contact, niveauDiplome: niveauDetecte, dateLimite } = detecterModeEnvoi(texteComplet, p.url);
     const niveauDiplome = String(a.diplome || "").trim()
@@ -1635,6 +1653,11 @@ async function gererDeepSearch(request, ctx, env) {
       : niveauDetecte;
     if (detecterFrais(texteComplet)) {
       rejets.push({ etape: "rejet : " + nom, compte: "frais de candidature/recrutement détectés" });
+      return;
+    }
+    // Bac+2 maximum : on écarte toute annonce qui exige un diplôme supérieur
+    if (sansSecteur && niveauDiplome > niveauMax) {
+      rejets.push({ etape: "rejet : " + nom, compte: "diplôme exigé supérieur à Bac+2" });
       return;
     }
     const dateFinale = dateLimite || (/^\d{4}-\d{2}-\d{2}$/.test(a.date_limite || "") ? a.date_limite : null);
@@ -1652,6 +1675,7 @@ async function gererDeepSearch(request, ctx, env) {
       zone: estGuinee ? "guinee" : "monde",
       lien: p.url,
       deep: true,
+      sansSecteur: sansSecteur || undefined,
       pertinenceIA: Number(a.pertinence) || 0,
       tags: ((a.metier || "") + " " + (a.resume || "") + " " + p.texte.slice(0, 900)).toLowerCase(),
     });
