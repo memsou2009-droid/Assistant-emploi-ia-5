@@ -1523,8 +1523,8 @@ function retenirOffresDuProfil(profil){
         const texteOffre = [o.metier, o.entreprise, o.lieu, o.tags, o.resume, o.description].filter(Boolean).join(" ");
         if (o.frais === true || detecterFrais(texteOffre)) return false;
         if (o.source === "Ajout manuel") return true;
-        // Recherche « monde » sans secteur : seul compte le niveau (Bac+2 max)
-        if(o.sansSecteur) return offreAccessibleProfil(o, profil) && offreAccessible(o, 4);
+        // Recherche « monde » sans secteur : seul compte le niveau maximum choisi
+        if(o.sansSecteur) return offreAccessibleProfil(o, profil) && offreAccessible(o, o.niveauMaxVoulu || 4);
         return (o.deep || pertinents.has(o.id)) &&
             offreAccessibleProfil(o, profil) &&
             (!filtrerParNiveau || offreAccessible(o, niveauProfil));
@@ -1659,7 +1659,7 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     let nombreMasquees = 0;
     if(filtrerParNiveau){
         let avantFiltreNiveau = filtrees.length;
-        filtrees = filtrees.filter(o => offreAccessible(o, o.sansSecteur ? 4 : niveauProfil));
+        filtrees = filtrees.filter(o => offreAccessible(o, o.sansSecteur ? (o.niveauMaxVoulu || 4) : niveauProfil));
         nombreMasquees = avantFiltreNiveau - filtrees.length;
         console.log("[Pipeline] Filtre niveau d'études (" + niveauProfil + ") — masquées :", nombreMasquees);
     }
@@ -1668,8 +1668,8 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     // même si le niveau d'études du profil est inconnu.
     let avantFiltreExperience = filtrees.length;
     filtrees = filtrees.filter(o => offreAccessibleProfil(o, profil));
-    // Offres de la recherche « monde » : Bac+2 maximum même si le profil n'a pas de niveau connu
-    filtrees = filtrees.filter(o => !o.sansSecteur || offreAccessible(o, 4));
+    // Offres de la recherche « monde » : niveau maximum choisi, même si le profil n'a pas de niveau connu
+    filtrees = filtrees.filter(o => !o.sansSecteur || offreAccessible(o, o.niveauMaxVoulu || 4));
     let nombreMasqueesExperience = avantFiltreExperience - filtrees.length;
     console.log("[Pipeline] Filtre expérience / pays — masquées :", nombreMasqueesExperience);
 
@@ -1688,7 +1688,7 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     // jamais) + offres dynamiques encore valides, reclassées "anciennes".
     offres = JSON.parse(JSON.stringify(offresGuinee)).concat(
         offresEncoreValides
-            .filter(o => o.sansSecteur ? offreAccessible(o, 4) : (!filtrerParNiveau || offreAccessible(o, niveauProfil)))
+            .filter(o => o.sansSecteur ? offreAccessible(o, o.niveauMaxVoulu || 4) : (!filtrerParNiveau || offreAccessible(o, niveauProfil)))
             .filter(o => offreAccessibleProfil(o, profil))
             .map(o => Object.assign({}, o, { nouvelle:false }))
     );
@@ -2720,8 +2720,8 @@ function afficherOffresGuinee(){
 function htmlBoutonRechercheApprofondie(){
     return `<div id="blocRechercheApprofondie"><button type="button" id="boutonRechercheApprofondie" onclick="lancerRechercheApprofondie('guinee')">🔎 Recherche approfondie IA (Guinée)</button>` +
         `<p id="statutRechercheApprofondie"><small>L'IA cherche sur le web, lit les annonces et garde celles qui vous correspondent. Cela peut prendre 30 à 60 secondes.</small></p>` +
-        `<button type="button" id="boutonRechercheMonde" onclick="lancerRechercheApprofondie('monde')">🌍 Recherche approfondie IA (monde, Bac+2 max)</button>` +
-        `<p id="statutRechercheMonde"><small>Toutes les offres hors Guinée ouvertes à un niveau Bac+2 maximum, quel que soit le secteur.</small></p>` +
+        `<button type="button" id="boutonRechercheMonde" onclick="lancerRechercheApprofondie('monde')">🌍 Recherche approfondie IA (monde)</button>` +
+        `<p id="statutRechercheMonde"><small>Toutes les offres hors Guinée, quel que soit le secteur. Au clic, on vous demande le niveau d'études maximum.</small></p>` +
         `<p id="compteurCredits"></p></div>`;
 }
 
@@ -2755,6 +2755,29 @@ async function chargerCompteurCredits(forcer){
     }
 }
 
+// 🎓 Boîte de saisie du niveau d'études maximum (recherche « monde »).
+// Accepte un numéro (1 à 7) ou un texte (« bac+2 », « licence », « master »…).
+// Renvoie le niveau (1-7), ou 0 si l'utilisateur annule.
+function demanderNiveauMaximum(){
+    let defaut = "";
+    try{ defaut = localStorage.getItem("niveauMaxMonde") || ""; }catch(e){}
+    let invite = "🎓 Quel est le niveau d'études MAXIMUM demandé par les offres que vous voulez ?\n\n" +
+        "1 = Sans diplôme\n2 = BEPC\n3 = Baccalauréat\n4 = Bac+2 (BTS, DUT)\n5 = Licence (Bac+3)\n6 = Master / Ingénieur (Bac+5)\n7 = Doctorat\n\n" +
+        "Tapez le numéro ou le diplôme (ex : 4 ou bac+2) :";
+    for(let essai = 0; essai < 3; essai++){
+        let saisie = prompt(invite, defaut);
+        if(saisie === null) return 0;
+        saisie = String(saisie).trim();
+        let n = /^[1-7]$/.test(saisie) ? Number(saisie) : detecterNiveauDiplome(saisie, true);
+        if(n >= 1 && n <= 7){
+            try{ localStorage.setItem("niveauMaxMonde", String(n)); }catch(e){}
+            return n;
+        }
+        invite = "⚠️ Je n'ai pas compris « " + saisie + " ».\n\nTapez un numéro de 1 à 7 (4 = Bac+2, 5 = Licence, 6 = Master) :";
+    }
+    return 0;
+}
+
 async function lancerRechercheApprofondie(zone){
     let monde = (zone === "monde");
     let bouton = document.getElementById(monde ? "boutonRechercheMonde" : "boutonRechercheApprofondie");
@@ -2762,15 +2785,25 @@ async function lancerRechercheApprofondie(zone){
     let profil = null;
     try{ profil = JSON.parse(localStorage.getItem("profil")); }catch(e){}
 
-    // Le bouton « monde » ne tient pas compte du métier : seul le niveau (Bac+2 max) compte.
+    // Le bouton « monde » ne tient pas compte du métier : seul le niveau maximum choisi compte.
     if(!monde && (!profil || !profil.metier)){
         if(statut) statut.innerHTML = "⚠️ Renseignez d'abord le métier recherché dans votre profil.";
         return;
     }
     profil = profil || {};
 
+    // Recherche « monde » : on demande d'abord le niveau d'études maximum voulu
+    let niveauMax = 4;
+    if(monde){
+        niveauMax = demanderNiveauMaximum();
+        if(!niveauMax){
+            if(statut) statut.innerHTML = "↩️ Recherche annulée : aucun niveau choisi.";
+            return;
+        }
+    }
+
     if(bouton) bouton.disabled = true;
-    if(statut) statut.innerHTML = "🔎 Recherche approfondie en cours… (30 à 60 secondes, ne quittez pas la page)";
+    if(statut) statut.innerHTML = "🔎 Recherche approfondie en cours…" + (monde ? " (niveau max : " + (NIVEAUX_ETUDES[niveauMax] || niveauMax) + ")" : "") + " 30 à 60 secondes, ne quittez pas la page.";
 
     try{
         let reponse = await fetch(URL_WORKER_API + "/api/deep-search", {
@@ -2779,7 +2812,7 @@ async function lancerRechercheApprofondie(zone){
             body: JSON.stringify(monde ? {
                 zone: "monde",
                 sansSecteur: true,
-                niveauMax: 4
+                niveauMax: niveauMax
             } : {
                 zone: "guinee",
                 metier: profil.metier,
@@ -2792,7 +2825,7 @@ async function lancerRechercheApprofondie(zone){
         if(!reponse.ok) throw new Error("HTTP " + reponse.status);
         let data = await reponse.json();
         let jobs = data.jobs || [];
-        if(monde) jobs.forEach(o => { o.sansSecteur = true; });
+        if(monde) jobs.forEach(o => { o.sansSecteur = true; o.niveauMaxVoulu = niveauMax; });
 
         let diag = (data.diagnostic || []).map(d =>
             d.erreur ? `${d.requete || d.etape} : ❌ ${d.erreur}` : `${d.requete || d.etape} : ${d.compte}`
