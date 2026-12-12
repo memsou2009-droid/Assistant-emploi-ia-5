@@ -124,17 +124,24 @@ function detecterModeEnvoi(texte, urlParDefaut) {
   return { mode: "site", contact: urlParDefaut, niveauDiplome, dateLimite };
 }
 
+function cleDoublon(o) {
+  const net = (t) => (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/\b(sarl|sa|sas|ltd|inc|llc|gmbh|group|groupe)\b/g, "")
+    .replace(/[^a-z0-9]+/g, " ").trim();
+  return net(o.metier) + "|" + net(o.entreprise);
+}
+
 function dedupliquer(offres) {
   const vues = new Set();
   return offres.filter((o) => {
-    const cle = (o.metier + "|" + o.entreprise).toLowerCase().trim();
+    const cle = cleDoublon(o);
     if (vues.has(cle)) return false;
     vues.add(cle);
     return true;
   });
 }
-async function recupererArbeitnow() {
-  const res = await fetchAvecReessai("https://www.arbeitnow.com/api/job-board-api", {
+async function recupererArbeitnow(page) {
+  const res = await fetchAvecReessai("https://www.arbeitnow.com/api/job-board-api" + (page ? "?page=" + page : ""), {
     headers: {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
       "Accept": "application/json",
@@ -193,10 +200,10 @@ async function recupererRemoteOK() {
     });
 }
 
-async function recupererJobicy() {
+async function recupererJobicy(requete) {
   // count=100 (max autorisé) au lieu de 50, pour avoir un vivier plus
   // large avant filtrage/interleaving.
-  const res = await fetch("https://jobicy.com/api/v2/remote-jobs?count=100");
+  const res = await fetchAvecDelai("https://jobicy.com/api/v2/remote-jobs?count=100" + (requete ? "&tag=" + encodeURIComponent(requete) : ""));
   if (!res.ok) {
     throw new Error("Jobicy HTTP " + res.status);
   }
@@ -347,8 +354,11 @@ function enTexte(v) {
   return String(v);
 }
 
-async function recupererHimalayas() {
-  const res = await fetchAvecDelai("https://himalayas.app/jobs/api?limit=100", { headers: ENTETES_JSON });
+async function recupererHimalayas(requete) {
+  const urlHim = requete
+    ? "https://himalayas.app/jobs/api/search?q=" + encodeURIComponent(requete) + "&sort=recent"
+    : "https://himalayas.app/jobs/api?limit=100";
+  const res = await fetchAvecDelai(urlHim, { headers: ENTETES_JSON });
   if (!res.ok) throw new Error("Himalayas HTTP " + res.status);
   const data = await res.json();
   return (data.jobs || []).map((job) => {
@@ -617,7 +627,12 @@ async function avecMemoireSource(nom, fn) {
 
 async function gererJobs(request, ctx) {
   const cache = caches.default;
-  const cacheKey = new Request(request.url, request);
+  const urlReq = new URL(request.url);
+  const requete = (urlReq.searchParams.get("q") || "").trim().slice(0, 80);
+  const variantes = (urlReq.searchParams.get("variantes") || "")
+    .split(",").map((v) => v.trim()).filter((v) => v.length > 2).slice(0, 6);
+  // Clé de cache sans le paramètre « t » (horodatage) : sinon le cache ne sert jamais.
+  const cacheKey = new Request(urlReq.origin + urlReq.pathname + "?q=" + encodeURIComponent(requete.toLowerCase()), { method: "GET" });
 
   const enCache = await cache.match(cacheKey);
   if (enCache) return enCache;
@@ -636,12 +651,34 @@ async function gererJobs(request, ctx) {
     { nom: "Mansa Talents",  fn: recupererMansaTalents },
   ];
 
+  // 🔎 Recherche ciblée : on interroge aussi les sources qui savent chercher
+  // un mot précis (Jobicy, Himalayas) pour la requête et ses synonymes, et on
+  // charge 2 pages de plus d'Arbeitnow. Sans ça, une recherche ne voyait que
+  // les ~100 dernières offres de chaque source.
+  if (requete.length >= 3) {
+    const termes = [requete, ...variantes.filter((v) => v.toLowerCase() !== requete.toLowerCase())].slice(0, 3);
+    termes.forEach((t) => {
+      sources.push({ nom: "Jobicy « " + t + " »", fn: () => recupererJobicy(t), recherche: true });
+      sources.push({ nom: "Himalayas « " + t + " »", fn: () => recupererHimalayas(t), recherche: true });
+    });
+    sources.push({ nom: "Arbeitnow p.2", fn: () => recupererArbeitnow(2), recherche: true });
+    sources.push({ nom: "Arbeitnow p.3", fn: () => recupererArbeitnow(3), recherche: true });
+  }
+
   const resultats = await Promise.allSettled(sources.map((src) => avecMemoireSource(src.nom, src.fn)));
+
+  // La mémoire des sources ne doit pas grossir sans limite (un mot cherché = une entrée)
+  while (MEMOIRE_SOURCES.size > 150) MEMOIRE_SOURCES.delete(MEMOIRE_SOURCES.keys().next().value);
 
   const parSource = {};
   const diagnostic = [];
   resultats.forEach((r, i) => {
     const nom = sources[i].nom;
+    if (sources[i].recherche) {
+      // Sources de la recherche ciblée : silencieuses (pas de ligne « échec » dans l'app)
+      parSource[nom] = r.status === "fulfilled" ? r.value.offres : [];
+      return;
+    }
     if (r.status === "fulfilled") {
       parSource[nom] = r.value.offres;
       diagnostic.push({ source: nom, compte: r.value.offres.length, erreur: null, note: r.value.note });
@@ -660,6 +697,12 @@ async function gererJobs(request, ctx) {
     parSource["Arbeitnow"],
     parSource["The Muse"],
   ]);
+
+  // Offres issues de la recherche ciblée : ajoutées à la suite du vivier mondial
+  const offresRecherche = sources
+    .filter((s) => s.recherche)
+    .flatMap((s) => parSource[s.nom] || []);
+  offres = offres.concat(offresRecherche);
 
   // Afrique / Guinée en tête de liste (offres locales prioritaires)
   offres = parSource["Mansa Talents"].concat(parSource["GoAfricaOnline"], parSource["ProGigFinder"], recupererGuinee(), offres);
