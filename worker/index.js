@@ -1392,14 +1392,25 @@ function construireRequetesApprofondies(metier, ville, zone, pays) {
 }
 
 // 🌍 Recherche « monde, sans secteur » : aucune profession n'est demandée,
-// seulement des annonces ouvertes à un niveau Bac+2 maximum.
-function construireRequetesSansSecteur(pays) {
+// seulement des annonces ouvertes jusqu'au niveau d'études maximum choisi.
+const LIBELLES_NIVEAU = {
+  1: { fr: "sans diplôme", en: "no degree required" },
+  2: { fr: "BEPC", en: "middle school diploma" },
+  3: { fr: "baccalauréat", en: "high school diploma" },
+  4: { fr: "BTS DUT bac+2", en: "associate degree" },
+  5: { fr: "licence bac+3", en: "bachelor's degree" },
+  6: { fr: "master bac+5 ingénieur", en: "master's degree" },
+  7: { fr: "doctorat", en: "PhD" },
+};
+
+function construireRequetesSansSecteur(pays, niveauMax) {
   const p = (pays || "").trim();
+  const n = LIBELLES_NIVEAU[niveauMax] || LIBELLES_NIVEAU[4];
   const q = [
-    `job vacancy associate degree or diploma entry level apply ${p}`,
-    `offre d'emploi BTS DUT bac+2 recrutement ${p}`,
-    `entry level job opening high school diploma apply ${p}`,
-    `emploi sans diplôme recrutement ouvert à tous ${p}`,
+    `job vacancy ${n.en} apply ${p}`,
+    `offre d'emploi ${n.fr} recrutement ${p}`,
+    `job opening ${n.en} entry level apply ${p}`,
+    `emploi ${n.fr} recrutement ouvert à tous ${p}`,
   ];
   return [...new Set(q.map((x) => x.replace(/\s+/g, " ").trim()))];
 }
@@ -1599,7 +1610,7 @@ async function gererDeepSearch(request, ctx, env) {
 
   const diagnostic = [];
   const requetes = sansSecteur
-    ? construireRequetesSansSecteur(paysDemande)
+    ? construireRequetesSansSecteur(paysDemande, niveauMax)
     : construireRequetesApprofondies(metier, profil.ville, zone, paysDemande);
   const moteursUtilises = new Set();
 
@@ -1655,9 +1666,9 @@ async function gererDeepSearch(request, ctx, env) {
       rejets.push({ etape: "rejet : " + nom, compte: "frais de candidature/recrutement détectés" });
       return;
     }
-    // Bac+2 maximum : on écarte toute annonce qui exige un diplôme supérieur
+    // Niveau maximum choisi : on écarte toute annonce qui exige un diplôme supérieur
     if (sansSecteur && niveauDiplome > niveauMax) {
-      rejets.push({ etape: "rejet : " + nom, compte: "diplôme exigé supérieur à Bac+2" });
+      rejets.push({ etape: "rejet : " + nom, compte: "diplôme exigé supérieur au niveau choisi (" + niveauMax + ")" });
       return;
     }
     const dateFinale = dateLimite || (/^\d{4}-\d{2}-\d{2}$/.test(a.date_limite || "") ? a.date_limite : null);
@@ -1676,6 +1687,7 @@ async function gererDeepSearch(request, ctx, env) {
       lien: p.url,
       deep: true,
       sansSecteur: sansSecteur || undefined,
+      niveauMaxVoulu: sansSecteur ? niveauMax : undefined,
       pertinenceIA: Number(a.pertinence) || 0,
       tags: ((a.metier || "") + " " + (a.resume || "") + " " + p.texte.slice(0, 900)).toLowerCase(),
     });
