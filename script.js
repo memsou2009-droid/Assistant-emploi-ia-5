@@ -1761,8 +1761,6 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     (retirees ? `🎯 ${retirees} offre(s) retirée(s) car elles ne correspondent pas à votre profil.<br><br>` : ``) +
     `📋 Détail par source :<br>${ligneDiagnostic}<br><br>Analyse en cours...`;
 
-    window.bilanRecherche = { nouvelles: nouvellesOffres, doublons: ignoreesDoublon };
-
     if(nouvellesOffres > 0){
         incrementerBadge("resultats", nouvellesOffres);
     }
@@ -2006,6 +2004,8 @@ let resultats = [];
 
 
 for(let offre of offres){
+
+if(offreIgnoree(offre)) continue;
 
 let texteOffre = normaliserTexte(offre.metier + " " + (offre.tags || ""));
 let texteLieu = normaliser(offre.lieu);
@@ -2271,6 +2271,9 @@ function construireCarteOffre(offre, score){
     </button>
     <button onclick="choisirOffre(${offre.id})">
     🚀 Préparer cette candidature
+    </button>
+    <button type="button" class="bouton-ignorer-offre" style="background:#fff;color:#777;border:1px solid #bbb;margin-top:8px;" onclick="ignorerOffre(${offre.id})">
+    🙅 Pas intéressé
     </button>
     </div>
     `;
@@ -2788,17 +2791,8 @@ async function lancerRechercheApprofondie(){
         if(jobs.length === 0){
             if(statut) statut.innerHTML = "😕 Aucune annonce pertinente trouvée cette fois.<br><small>" + diag + "</small>";
         } else {
-            window.bilanRecherche = null;
+            if(statut) statut.innerHTML = `✅ ${jobs.length} annonce(s) trouvée(s) par l'IA (${data.moteur}). Vérifiez toujours l'annonce d'origine avant de postuler.`;
             await genererResultatsRecherche(jobs, "Recherche IA : ✅ " + jobs.length + " offre(s)<br>" + diag, profil);
-            let bilan = window.bilanRecherche;
-            if(statut){
-                if(bilan && bilan.nouvelles === 0){
-                    statut.innerHTML = `ℹ️ Aucune nouvelle annonce cette fois : ${jobs.length} trouvée(s) par l'IA (${data.moteur}), mais déjà dans votre liste ou écartée(s) (doublon, niveau, profil).<br><small>Essayez d'autres mots-clés pour de nouveaux résultats.</small>`;
-                } else {
-                    let n = bilan ? bilan.nouvelles : jobs.length;
-                    statut.innerHTML = `✅ ${n} nouvelle(s) annonce(s) sur ${jobs.length} trouvée(s) par l'IA (${data.moteur}). Vérifiez toujours l'annonce d'origine avant de postuler.`;
-                }
-            }
         }
     }catch(e){
         console.error("Recherche approfondie :", e);
@@ -2953,9 +2947,43 @@ function contientMot(texte, mot){
     return texte.includes(mot);
 }
 
+// Distance d'édition (nombre de fautes) entre deux mots, avec arrêt anticipé.
+function distanceEdition(a, b, max){
+    if(Math.abs(a.length - b.length) > max) return max + 1;
+    let prec = Array.from({length: b.length + 1}, (_, j) => j);
+    for(let i = 1; i <= a.length; i++){
+        let cour = [i];
+        let minLigne = i;
+        for(let j = 1; j <= b.length; j++){
+            let cout = a[i-1] === b[j-1] ? 0 : 1;
+            cour[j] = Math.min(prec[j] + 1, cour[j-1] + 1, prec[j-1] + cout);
+            if(cour[j] < minLigne) minLigne = cour[j];
+        }
+        if(minLigne > max) return max + 1;
+        prec = cour;
+    }
+    return prec[b.length];
+}
+
+// Cherche un groupe de synonymes dont un terme (d'un seul mot) est proche du
+// mot tapé : « comtpable » → comptable, « sasie » → saisie.
+function groupeProche(mot){
+    if(mot.length < 5) return null;
+    let max = mot.length >= 8 ? 2 : 1;
+    let meilleur = null, meilleurDist = max + 1;
+    GROUPES_SYNONYMES.forEach(g => {
+        g.forEach(t => {
+            if(t.includes(" ") || t.length < 5) return;
+            let d = distanceEdition(mot, t, max);
+            if(d < meilleurDist){ meilleurDist = d; meilleur = g; }
+        });
+    });
+    return meilleur;
+}
+
 function groupeDuMot(mot){
     let singulier = mot.replace(/s$/,"");
-    return GROUPES_SYNONYMES.find(g => g.includes(mot) || g.includes(singulier)) || null;
+    return GROUPES_SYNONYMES.find(g => g.includes(mot) || g.includes(singulier)) || groupeProche(singulier) || null;
 }
 
 // Un mot du profil/de la recherche → liste de tous ses équivalents FR/EN.
@@ -2979,6 +3007,28 @@ function analyserRequete(texteSaisi){
             }
         });
     });
+
+    // 1bis) expressions de plusieurs mots écrites avec une faute
+    // (« sasie de donées », « assistant administratf »)
+    let motsTapes = reste.trim().split(/\s+/).filter(Boolean);
+    if(motsTapes.length >= 2){
+        GROUPES_SYNONYMES.forEach(g => {
+            if(groupes.includes(g)) return;
+            g.filter(t => t.includes(" ") && t.length >= 8).some(t => {
+                let n = t.split(" ").length;
+                let max = t.length >= 14 ? 2 : 1;
+                for(let i = 0; i + n <= motsTapes.length; i++){
+                    if(distanceEdition(motsTapes.slice(i, i + n).join(" "), t, max) <= max){
+                        groupes.push(g);
+                        motsTapes.splice(i, n);
+                        return true;
+                    }
+                }
+                return false;
+            });
+        });
+        reste = " " + motsTapes.join(" ") + " ";
+    }
 
     // 2) mots restants
     reste.trim().split(/\s+/)
@@ -3027,9 +3077,69 @@ let numeroRechercheWorker = 0;
 const cacheRechercheWorker = new Map();
 const DUREE_CACHE_RECHERCHE_MS = 5 * 60 * 1000;
 
+// 🙅 OFFRES ÉCARTÉES (« Pas intéressé ») — mémorisées sur le téléphone.
+function lireOffresIgnorees(){
+    try{ return JSON.parse(localStorage.getItem("offresIgnorees")) || {}; }catch(e){ return {}; }
+}
+
+function cleIgnore(o){
+    return normaliserTexte((o.metier || "") + " " + (o.entreprise || ""));
+}
+
+function offreIgnoree(o){
+    return !!lireOffresIgnorees()[cleIgnore(o)];
+}
+
+function ignorerOffre(id){
+    let o = offres.find(x => x.id === id);
+    if(!o) return;
+    let ign = lireOffresIgnorees();
+    ign[cleIgnore(o)] = Date.now();
+    let cles = Object.keys(ign);
+    if(cles.length > 300){
+        cles.sort((a,b) => ign[a] - ign[b]).slice(0, cles.length - 300).forEach(c => delete ign[c]);
+    }
+    try{ localStorage.setItem("offresIgnorees", JSON.stringify(ign)); }catch(e){}
+    document.querySelectorAll('[data-offre-id="' + id + '"]').forEach(c => { c.style.display = "none"; });
+}
+
 function cleOffreRecherche(o){
     let base = (o.metier || "") + "|" + (o.entreprise || "") + "|" + (o.source || "");
     return o.contact ? base + "|" + o.contact : base;
+}
+
+// Surligne dans les cartes affichées les mots (et synonymes) qui ont fait sortir l'offre.
+function surlignerRecherche(idZone, groupes){
+    let zone = document.getElementById(idZone);
+    if(!zone) return;
+    let termes = [...new Set(groupes.flat())].filter(t => t.length > 2).sort((a,b) => b.length - a.length);
+    if(!termes.length) return;
+    let motif = new RegExp("(" + termes.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "[\\s\\-]+")).join("|") + ")", "gi");
+    zone.querySelectorAll(".offre h3, .offre p").forEach(el => {
+        if(el.querySelector("button, mark")) return;
+        Array.from(el.childNodes).forEach(n => {
+            if(n.nodeType !== 3 || !n.nodeValue.trim()) return;
+            // Texte sans accents pour comparer, mais on garde le texte d'origine
+            let brut = n.nodeValue;
+            let sans = brut.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+            if(sans.length !== brut.length) return;
+            motif.lastIndex = 0;
+            if(!motif.test(sans)) return;
+            motif.lastIndex = 0;
+            let frag = document.createDocumentFragment();
+            let dernier = 0, m;
+            while((m = motif.exec(sans)) !== null){
+                if(m.index > dernier) frag.appendChild(document.createTextNode(brut.slice(dernier, m.index)));
+                let mk = document.createElement("mark");
+                mk.textContent = brut.slice(m.index, m.index + m[0].length);
+                frag.appendChild(mk);
+                dernier = m.index + m[0].length;
+                if(m[0].length === 0) motif.lastIndex++;
+            }
+            if(dernier < brut.length) frag.appendChild(document.createTextNode(brut.slice(dernier)));
+            el.replaceChild(frag, n);
+        });
+    });
 }
 
 function texteSecurise(t){
@@ -3042,6 +3152,8 @@ function classerOffresRecherche(liste, groupes, autoriserPartiel){
     let profil = null;
     try{ profil = JSON.parse(localStorage.getItem("profil")); }catch(e){}
     let groupesProfil = profil ? analyserRequete(profil.metier || "") : [];
+
+    liste = liste.filter(o => !offreIgnoree(o));
 
     let notees = liste.map(o => {
         let t = textesOffre(o);
@@ -3094,6 +3206,8 @@ function afficherResultatsRecherche(texteSaisi, groupes, statut, enCours){
         "",
         5
     );
+
+    surlignerRecherche("offresRecherche", groupes);
 
     zone.insertAdjacentHTML("afterbegin",
         st + `<p><small>${partiel ? "⚠️ Aucune offre ne contient tous vos mots — voici celles qui en contiennent au moins un : " : "✅ "}${affiches.length} offre(s), les plus pertinentes d'abord.</small></p>`
