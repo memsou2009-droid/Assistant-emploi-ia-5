@@ -2794,12 +2794,18 @@ async function lancerRechercheApprofondie(zone){
 
     // Recherche « monde » : on demande d'abord le niveau d'études maximum voulu
     let niveauMax = 4;
+    let essaiMonde = 0;
     if(monde){
         niveauMax = demanderNiveauMaximum();
         if(!niveauMax){
             if(statut) statut.innerHTML = "↩️ Recherche annulée : aucun niveau choisi.";
             return;
         }
+        // Numéro d'essai : chaque nouvelle recherche cherche d'autres intitulés de poste
+        try{
+            essaiMonde = (Number(localStorage.getItem("essaiMonde")) || 0) + 1;
+            localStorage.setItem("essaiMonde", String(essaiMonde));
+        }catch(e){}
     }
 
     if(bouton) bouton.disabled = true;
@@ -2812,7 +2818,8 @@ async function lancerRechercheApprofondie(zone){
             body: JSON.stringify(monde ? {
                 zone: "monde",
                 sansSecteur: true,
-                niveauMax: niveauMax
+                niveauMax: niveauMax,
+                essai: essaiMonde
             } : {
                 zone: "guinee",
                 metier: profil.metier,
