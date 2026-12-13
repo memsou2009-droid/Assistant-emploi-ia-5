@@ -91,7 +91,7 @@ function detecterDateLimite(texte) {
   if (!texte) return null;
   const t = String(texte).replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").toLowerCase()
     .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
-  const cle = /(date limite|date de cloture|date de fin|cloture des candidatures|cloture|deadline|closing date|closes on|close date|application closes|apply before|apply by|valid until|valid through|expires?(?: on)?|avant le|jusqu'au|au plus tard le|dernier delai|limite de depot|delai de depot)/g;
+  const cle = /(date limite|date de cloture|date de fin|cloture des candidatures|cloture|deadline|closing date|closes on|close date|application closes|apply before|apply by|valid until|valid through|expires?(?: on)?|avant le|jusqu'au|au plus tard le|dernier delai|limite de depot|delai de depot|disponibilite|prise de poste|prise de fonction)/g;
   let m;
   while ((m = cle.exec(t))) {
     const d = lireUneDate(t.slice(m.index, m.index + 90));
@@ -1360,7 +1360,7 @@ async function gererDocTexte(request) {
 // Le modèle « llama-3.1-8b-instruct » a été retiré par Cloudflare le 30/05/2026.
 // On essaie d'abord la version « -fast » (toujours active), puis un modèle plus gros en secours.
 const MODELES_IA_EXTRACTION = ["@cf/meta/llama-3.1-8b-instruct-fast", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"];
-const DOMAINES_IGNORES = /(facebook\.com|fb\.com|instagram\.com|tiktok\.com|youtube\.com|twitter\.com|x\.com|wikipedia\.org|pinterest\.|whatsapp\.com)/i;
+const DOMAINES_IGNORES = /(facebook\.com|fb\.com|instagram\.com|tiktok\.com|youtube\.com|twitter\.com|\/\/(?:www\.)?x\.com|wikipedia\.org|pinterest\.|whatsapp\.com)/i;
 
 function construireRequetesApprofondies(metier, ville, zone, pays) {
   const m = (metier || "").trim();
@@ -1393,6 +1393,41 @@ function construireRequetesApprofondies(metier, ville, zone, pays) {
 
 // 🌍 Recherche « monde, sans secteur » : aucune profession n'est demandée,
 // seulement des annonces ouvertes jusqu'au niveau d'études maximum choisi.
+// Intitulés courants (FR / EN) : une requête par intitulé fait remonter de vraies
+// annonces au lieu d'articles du type « Top 10 jobs for associate degree ».
+const INTITULES_ACCESSIBLES = [
+  { fr: "réceptionniste", en: "receptionist" },
+  { fr: "agent de saisie", en: "data entry clerk" },
+  { fr: "assistant administratif", en: "administrative assistant" },
+  { fr: "agent du service client", en: "customer service representative" },
+  { fr: "assistant commercial", en: "sales assistant" },
+  { fr: "caissier", en: "cashier" },
+  { fr: "chauffeur livreur", en: "delivery driver" },
+  { fr: "magasinier", en: "warehouse operator" },
+  { fr: "assistant comptable", en: "accounting assistant" },
+  { fr: "technicien de maintenance", en: "maintenance technician" },
+  { fr: "agent de sécurité", en: "security officer" },
+  { fr: "téléconseiller", en: "call center agent" },
+  { fr: "aide logisticien", en: "logistics assistant" },
+  { fr: "secrétaire", en: "secretary" },
+  { fr: "technicien informatique", en: "IT support technician" },
+  { fr: "agent d'accueil", en: "front desk agent" },
+];
+const INTITULES_QUALIFIES = [
+  { fr: "comptable", en: "accountant" },
+  { fr: "ingénieur", en: "engineer" },
+  { fr: "chef de projet", en: "project manager" },
+  { fr: "analyste", en: "analyst" },
+  { fr: "responsable ressources humaines", en: "human resources manager" },
+  { fr: "enseignant", en: "teacher" },
+  { fr: "juriste", en: "legal officer" },
+  { fr: "chargé de communication", en: "communications officer" },
+  { fr: "développeur", en: "developer" },
+  { fr: "responsable commercial", en: "sales manager" },
+  { fr: "infirmier", en: "nurse" },
+  { fr: "gestionnaire de projet", en: "program officer" },
+];
+
 const LIBELLES_NIVEAU = {
   1: { fr: "sans diplôme", en: "no degree required" },
   2: { fr: "BEPC", en: "middle school diploma" },
@@ -1403,16 +1438,39 @@ const LIBELLES_NIVEAU = {
   7: { fr: "doctorat", en: "PhD" },
 };
 
-function construireRequetesSansSecteur(pays, niveauMax) {
+function construireRequetesSansSecteur(pays, niveauMax, essai) {
   const p = (pays || "").trim();
   const n = LIBELLES_NIVEAU[niveauMax] || LIBELLES_NIVEAU[4];
+  const liste = niveauMax >= 5 ? INTITULES_QUALIFIES : INTITULES_ACCESSIBLES;
+  // 4 intitulés différents à chaque nouvel essai (rotation)
+  const prendre = (i) => liste[((essai || 0) * 4 + i) % liste.length];
+  const t = [prendre(0), prendre(1), prendre(2), prendre(3)];
   const q = [
-    `job vacancy ${n.en} apply ${p}`,
-    `offre d'emploi ${n.fr} recrutement ${p}`,
-    `job opening ${n.en} entry level apply ${p}`,
-    `emploi ${n.fr} recrutement ouvert à tous ${p}`,
+    `${t[0].en} job opening apply now ${p}`,
+    `offre d'emploi ${t[1].fr} recrutement postuler ${p}`,
+    `${t[2].en} vacancy ${n.en} apply ${p}`,
+    `recrutement ${t[3].fr} ${n.fr} candidature ${p}`,
   ];
   return [...new Set(q.map((x) => x.replace(/\s+/g, " ").trim()))];
+}
+
+// Classe les résultats : les pages qui ressemblent à UNE annonce passent avant
+// les articles, classements et pages de liste (qui seraient rejetés par l'IA).
+function classerCandidatsAnnonces(liste) {
+  const noteDe = (c) => {
+    const titre = String(c.titre || "");
+    const url = String(c.url || "");
+    let n = 0;
+    if (/\b(top|best|meilleur[se]?s?)\s*\d*|\b\d{2,}\+?\s*(jobs?|offres?|emplois?)|\bsalary|salaires?|how to|comment |guide|what (jobs|can)|que faire|conseils?/i.test(titre)) n -= 3;
+    if (/\/(blog|article|articles|news|actualites?|guide|advice|conseils?|careers?-advice)\b/i.test(url)) n -= 2;
+    if (/\/(job|jobs|emploi|offre|offres|vacancy|vacancies|viewjob|apply|recrutement)\b/i.test(url)) n += 1;
+    if (/\d{5,}|[?&](jk|jobid|id)=|\/[a-z0-9-]{25,}/i.test(url)) n += 2;
+    return n;
+  };
+  return liste
+    .map((c, i) => ({ c, i, n: noteDe(c) }))
+    .sort((x, y) => (y.n - x.n) || (x.i - y.i))
+    .map((x) => x.c);
 }
 
 function nettoyerHtml(html) {
@@ -1526,15 +1584,50 @@ async function chercherDuckDuckGo(requete) {
   });
 }
 
+// 📅 Date de publication cachée dans le code de la page (meta, JSON-LD, balise <time>)
+function detecterDatePublication(html) {
+  const essais = [
+    /<meta[^>]+(?:article:published_time|datePublished|name=["'](?:date|pubdate|publishdate)["'])[^>]*content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]*(?:article:published_time|datePublished)/i,
+    /"datePublished"\s*:\s*"([^"]+)"/i,
+    /<time[^>]+datetime=["']([^"']+)["']/i,
+  ];
+  const demain = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  for (const re of essais) {
+    const m = html.match(re);
+    if (m) {
+      const d = dateIso(m[1]);
+      if (d && d >= "2000-01-01" && d <= demain) return d;
+    }
+  }
+  return null;
+}
+
+// Année la plus récente écrite dans le texte (ignore les années futures lointaines)
+function anneeMaxTexte(texte) {
+  const an = new Date().getFullYear();
+  let max = 0;
+  for (const m of String(texte).matchAll(/\b(20[0-3]\d)\b/g)) {
+    const y = +m[1];
+    if (y <= an + 1 && y > max) max = y;
+  }
+  return max || null;
+}
+
 async function lirePage(url) {
   const res = await fetchAvecDelai(url, { headers: enTetesNavigateur(url), redirect: "follow" });
   if (!res.ok) throw new Error("HTTP " + res.status);
   const type = res.headers.get("content-type") || "";
   if (!/text\/html|text\/plain|xhtml/i.test(type)) throw new Error("type non lisible : " + type);
-  const complet = nettoyerHtml((await res.text()).slice(0, 400000));
+  const html = (await res.text()).slice(0, 400000);
+  const pub = detecterDatePublication(html);
+  const complet = nettoyerHtml(html);
   const dl = detecterDateLimite(complet);
+  const anneeMax = anneeMaxTexte(complet);
   const texte = complet.length > 4500 ? complet.slice(0, 3200) + " ... " + complet.slice(-1300) : complet;
-  return (dl ? "Date limite : " + dl + ". " : "") + texte;
+  return (dl ? "Date limite : " + dl + ". " : "") +
+    (pub ? "Publiée le : " + pub + ". " : "") +
+    (anneeMax ? "Année max : " + anneeMax + ". " : "") + texte;
 }
 
 function extraireJsonIA(sortie) {
@@ -1599,18 +1692,19 @@ async function gererDeepSearch(request, ctx, env) {
   // Mode « sans secteur » (bouton monde) : pas de métier, seulement un niveau d'études maximum
   const sansSecteur = zone === "monde" && profil.sansSecteur === true;
   const niveauMax = Math.min(7, Math.max(1, Number(profil.niveauMax) || 4));
+  const essai = Math.max(0, Math.min(1000, Math.floor(Number(profil.essai)) || 0));
   if (!metier && !sansSecteur) return jsonResponse({ erreur: "Le métier du profil est requis" }, 400);
   const paysDemande = String(profil.pays || "").slice(0, 40).trim();
 
   // Cache 6 h par métier : évite de refaire (et de payer) la même recherche
   const cache = caches.default;
-  const cleCache = new Request("https://cache.local/deep-search-v3?z=" + zone + (sansSecteur ? "&s=" + niveauMax : "") + "&p=" + encodeURIComponent(paysDemande.toLowerCase()) + "&m=" + encodeURIComponent(metier.toLowerCase()));
+  const cleCache = new Request("https://cache.local/deep-search-v3?z=" + zone + (sansSecteur ? "&s=" + niveauMax + "&e=" + essai : "") + "&p=" + encodeURIComponent(paysDemande.toLowerCase()) + "&m=" + encodeURIComponent(metier.toLowerCase()));
   const enCache = await cache.match(cleCache);
   if (enCache) return enCache;
 
   const diagnostic = [];
   const requetes = sansSecteur
-    ? construireRequetesSansSecteur(paysDemande, niveauMax)
+    ? construireRequetesSansSecteur(paysDemande, niveauMax, essai)
     : construireRequetesApprofondies(metier, profil.ville, zone, paysDemande);
   const moteursUtilises = new Set();
 
@@ -1633,7 +1727,9 @@ async function gererDeepSearch(request, ctx, env) {
   diagnostic.push({ etape: "moteur de recherche utilisé", compte: [...moteursUtilises].join(" + ") || "aucun" });
 
   // 2) Lecture des meilleures pages (limite de sous-requêtes : 12 pages)
-  const aLire = [...candidats.values()].slice(0, zone === "tous" ? 18 : 12);
+  let candidatsListe = [...candidats.values()];
+  if (sansSecteur) candidatsListe = classerCandidatsAnnonces(candidatsListe);
+  const aLire = candidatsListe.slice(0, sansSecteur || zone === "tous" ? 18 : 12);
   const pages = (await Promise.allSettled(aLire.map(async (c) => {
     let texte = "";
     try { texte = await lirePage(c.url); } catch (e) { texte = c.extrait; }
@@ -1673,6 +1769,13 @@ async function gererDeepSearch(request, ctx, env) {
     }
     const dateFinale = dateLimite || (/^\d{4}-\d{2}-\d{2}$/.test(a.date_limite || "") ? a.date_limite : null);
     if (dateFinale && dateFinale < new Date().toISOString().slice(0, 10)) { rejets.push({ etape: "rejet : " + nom, compte: "expirée le " + dateFinale }); return; }
+    // Date de publication lue dans la page + année la plus récente citée
+    const mPub = String(p.texte).slice(0, 200).match(/Publiée le : (\d{4}-\d{2}-\d{2})\./);
+    const mAn = String(p.texte).slice(0, 200).match(/Année max : (\d{4})\./);
+    const datePublication = mPub ? mPub[1] : null;
+    const limiteAnciennete = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10);
+    if (!dateFinale && datePublication && datePublication < limiteAnciennete) { rejets.push({ etape: "rejet : " + nom, compte: "annonce publiée le " + datePublication + " (trop ancienne)" }); return; }
+    if (!dateFinale && !datePublication && mAn && +mAn[1] <= new Date().getFullYear() - 2) { rejets.push({ etape: "rejet : " + nom, compte: "annonce ancienne (année la plus récente : " + mAn[1] + ")" }); return; }
     const estGuinee = /guin[ée]e|conakry|\.gn(\/|$)/i.test((a.lieu || "") + " " + p.url + " " + p.titre) && !/[ée]quatoriale|bissau/i.test((a.lieu || "") + " " + p.titre);
     jobs.push({
       metier: String(a.metier).slice(0, 120),
@@ -1681,6 +1784,7 @@ async function gererDeepSearch(request, ctx, env) {
       remote: false,
       mode, contact, niveauDiplome,
       dateLimite: dateFinale,
+      datePublication,
       documents: ["CV", "Lettre de motivation"],
       source: "Recherche IA",
       zone: estGuinee ? "guinee" : "monde",
