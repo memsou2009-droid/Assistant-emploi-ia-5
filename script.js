@@ -316,7 +316,7 @@ rechercherOffresAPI();
 // 👤 CREATION DU PROFIL
 //////////////////////////////////////////////////////
 
-function demarrerCreationProfil(){
+function demarrerCreationProfilAssistant(){
 
     document.getElementById("messageAssistant").innerHTML =
     "👋 Bienvenue ! Créons votre profil professionnel.<br><br>Quel est votre nom ?";
@@ -836,12 +836,13 @@ function afficherProfilIA(){
         <p>📞 ${profil.contact || "Non renseigné"}</p>
         <p>📍 ${profil.ville}</p>
         <p>💼 ${profil.metier}</p>
+        ${profil.resume ? `<p>${echapperHTMLTraduction(profil.resume)}</p>` : ""}
         <p>🛠 ${profil.competence}</p>
-        <p>🎓 ${profil.formation}</p>
+        ${htmlFormationsProfil(profil)}
         ${libelleNiveauProfil(profil) ? `<p>📚 Niveau : ${libelleNiveauProfil(profil)}</p>` : ""}
         ${profil.pays ? `<p>🌍 Pays : ${profil.pays}</p>` : ""}
         ${profil.preference ? `<p>🧭 Préférence : ${{ distance: "À distance", presentiel: "Présentiel", hybride: "Hybride" }[profil.preference] || ""}</p>` : ""}
-        <p>💻 ${profil.experience}</p>
+        ${htmlExperiencesProfil(profil)}
         <p>🌍 ${profil.langues}</p>
         <p>🎯 ${profil.loisirs}</p>
         <button onclick="modifierProfil()">✏️ Modifier mon profil</button>
@@ -859,171 +860,6 @@ function modifierProfil(){
     modifierProfilFormulaire();
 
     afficherOnglet("assistant");
-
-}
-
-function modifierProfilFormulaire(){
-
-    let profil = JSON.parse(localStorage.getItem("profil"));
-
-    if(!profil){
-        demarrerCreationProfil();
-        return;
-    }
-
-    document.getElementById("messageAssistant").innerHTML =
-    "✏️ Modifiez les informations ci-dessous, puis validez. Le <b>métier recherché</b> est le champ le plus important : c'est lui qui détermine les offres qui vous seront proposées.";
-
-    document.getElementById("actionsAssistant").innerHTML = `
-
-    <button type="button" onclick="remplirProfilDepuisCV()">📄 Remplir depuis mon CV</button>
-    <div id="messageRemplissageCV"></div>
-
-    <label>Photo de profil (optionnelle)</label>
-    ${profil.photo ? `<img id="apercuPhotoProfil" src="${profil.photo}" style="width:100px;height:100px;border-radius:50%;object-fit:cover;display:block;">` : `<img id="apercuPhotoProfil" style="width:100px;height:100px;border-radius:50%;object-fit:cover;display:none;">`}
-    <input type="file" id="modifPhoto" accept="image/*">
-
-    <label>
-    <input type="checkbox" id="modifPhotoConsent" ${profil.photoConsent ? "checked" : ""}>
-    Afficher ma photo sur mon CV
-    </label>
-
-    <label>Nom</label>
-    <input id="modifNom" value="${profil.nom || ''}">
-
-    <label>Email</label>
-    <input id="modifEmail" type="email" value="${profil.email || ''}">
-
-    <label>Contact (téléphone)</label>
-    <input id="modifContact" value="${profil.contact || ''}">
-
-    <label>Ville</label>
-    <input id="modifVille" value="${profil.ville || ''}">
-
-    <label>Métier recherché</label>
-    <input id="modifMetier" value="${profil.metier || ''}">
-
-    <label>Compétences</label>
-    <input id="modifCompetence" value="${profil.competence || ''}">
-
-    <label>Formation</label>
-    <input id="modifFormation" value="${profil.formation || ''}">
-
-    <label>Niveau d'études</label>
-    <select id="modifNiveau">
-        <option value="0" ${!niveauChoisiProfil(profil) ? "selected" : ""}>Automatique (d'après ma formation)</option>
-        <option value="1" ${niveauChoisiProfil(profil) === 1 ? "selected" : ""}>${NIVEAUX_ETUDES[1]}</option>
-        <option value="2" ${niveauChoisiProfil(profil) === 2 ? "selected" : ""}>${NIVEAUX_ETUDES[2]}</option>
-        <option value="3" ${niveauChoisiProfil(profil) === 3 ? "selected" : ""}>${NIVEAUX_ETUDES[3]}</option>
-        <option value="4" ${niveauChoisiProfil(profil) === 4 ? "selected" : ""}>${NIVEAUX_ETUDES[4]}</option>
-        <option value="5" ${niveauChoisiProfil(profil) === 5 ? "selected" : ""}>${NIVEAUX_ETUDES[5]}</option>
-        <option value="6" ${niveauChoisiProfil(profil) === 6 ? "selected" : ""}>${NIVEAUX_ETUDES[6]}</option>
-        <option value="7" ${niveauChoisiProfil(profil) === 7 ? "selected" : ""}>${NIVEAUX_ETUDES[7]}</option>
-        <option value="8" ${niveauChoisiProfil(profil) === 8 ? "selected" : ""}>${NIVEAUX_ETUDES[8]}</option>
-    </select>
-
-    <label>Pays de résidence</label>
-    <input id="modifPays" value="${profil.pays || 'Guinée'}">
-
-    <label>Mode de travail préféré</label>
-    <select id="modifPreference">
-        <option value="" ${!profil.preference ? "selected" : ""}>Peu importe</option>
-        <option value="presentiel" ${profil.preference === "presentiel" ? "selected" : ""}>Présentiel</option>
-        <option value="distance" ${profil.preference === "distance" ? "selected" : ""}>À distance</option>
-        <option value="hybride" ${profil.preference === "hybride" ? "selected" : ""}>Hybride</option>
-    </select>
-
-    <label>Expérience</label>
-    <input id="modifExperience" value="${profil.experience || ''}">
-
-    <label>Niveau d'expérience (sert à masquer les offres trop avancées)</label>
-    <select id="modifNiveauExp">
-        <option value="0" ${!profil.niveauExp ? "selected" : ""}>Automatique (d'après mon expérience)</option>
-        <option value="1" ${profil.niveauExp === 1 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[1]}</option>
-        <option value="2" ${profil.niveauExp === 2 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[2]}</option>
-        <option value="3" ${profil.niveauExp === 3 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[3]}</option>
-        <option value="4" ${profil.niveauExp === 4 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[4]}</option>
-    </select>
-
-    <label>Langues parlées</label>
-    <input id="modifLangues" value="${profil.langues || ''}">
-
-    <label>Loisirs</label>
-    <input id="modifLoisirs" value="${profil.loisirs || ''}">
-
-    <button onclick="enregistrerModificationsProfil()">💾 Enregistrer les modifications</button>
-    <button onclick="afficherProfilIA()">Annuler</button>
-
-    `;
-
-    // Prévisualisation immédiate dès qu'un fichier est choisi
-    document.getElementById("modifPhoto").addEventListener("change", async function(e){
-        let fichier = e.target.files[0];
-        if(!fichier) return;
-
-        try {
-            let dataUrl = await redimensionnerPhoto(fichier);
-            let apercu = document.getElementById("apercuPhotoProfil");
-            apercu.src = dataUrl;
-            apercu.style.display = "block";
-        } catch(erreur){
-            alert("Impossible de traiter cette image.");
-        }
-    });
-
-}
-
-async function enregistrerModificationsProfil(){
-
-    let profil = JSON.parse(localStorage.getItem("profil")) || {};
-
-    let champ = (id) => document.getElementById(id).value.trim();
-
-    profil.nom = champ("modifNom");
-    profil.email = champ("modifEmail");
-    profil.contact = champ("modifContact");
-    profil.ville = champ("modifVille");
-    profil.metier = champ("modifMetier");
-    profil.competence = champ("modifCompetence");
-    profil.formation = champ("modifFormation");
-    profil.niveau = Number(document.getElementById("modifNiveau").value) || null;
-    profil.niveauV = 3;
-    profil.pays = champ("modifPays") || "Guinée";
-    profil.preference = document.getElementById("modifPreference").value;
-    localStorage.removeItem("elargirRecherche");
-    profil.experience = champ("modifExperience");
-    profil.niveauExp = Number(document.getElementById("modifNiveauExp").value) || 0;
-    profil.langues = champ("modifLangues");
-    profil.loisirs = champ("modifLoisirs");
-
-    if(!profil.nom || !profil.metier){
-        alert("Le nom et le métier recherché sont obligatoires.");
-        return;
-    }
-
-    // Photo : si un nouveau fichier a été choisi, on le traite ;
-    // sinon on garde la photo déjà enregistrée (le cas échéant).
-    let fichierPhoto = document.getElementById("modifPhoto").files[0];
-    if(fichierPhoto){
-        try {
-            profil.photo = await redimensionnerPhoto(fichierPhoto);
-        } catch(erreur){
-            alert("Impossible de traiter la photo, elle n'a pas été enregistrée.");
-        }
-    }
-
-    profil.photoConsent = document.getElementById("modifPhotoConsent").checked;
-
-    localStorage.setItem("profil", JSON.stringify(profil));
-
-    afficherProfilIA();
-
-    document.getElementById("messageAssistant").innerHTML =
-    "✅ Profil mis à jour. Relancez une recherche pour actualiser vos offres recommandées selon vos nouvelles informations.";
-
-    document.getElementById("actionsAssistant").innerHTML = `
-    <button onclick="assistantIA()">🔄 Relancer la recherche avec mon profil à jour</button>
-    `;
 
 }
 
@@ -4888,10 +4724,10 @@ function enregistrerExperienceIA(){
 // 📄 GENERATION AUTOMATIQUE DU CV
 //////////////////////////////////////////////////////
 const LIBELLES_CV = {
-    fr: { titre:"CURRICULUM VITAE", profil:"💼 Profil professionnel", competences:"🛠 Compétences", formation:"🎓 Formation", experience:"💻 Expérience", langues:"🌍 Langues", loisirs:"🎯 Loisirs", nonRenseigne:"Non renseigné" },
-    en: { titre:"CURRICULUM VITAE", profil:"💼 Professional Profile", competences:"🛠 Skills", formation:"🎓 Education", experience:"💻 Experience", langues:"🌍 Languages", loisirs:"🎯 Interests", nonRenseigne:"Not provided" },
-    es: { titre:"CURRÍCULUM VITAE", profil:"💼 Perfil profesional", competences:"🛠 Competencias", formation:"🎓 Formación", experience:"💻 Experiencia", langues:"🌍 Idiomas", loisirs:"🎯 Aficiones", nonRenseigne:"No especificado" },
-    zh: { titre:"简历", profil:"💼 职业简介", competences:"🛠 技能", formation:"🎓 教育背景", experience:"💻 工作经验", langues:"🌍 语言", loisirs:"🎯 兴趣爱好", nonRenseigne:"未填写" }
+    fr: { titre:"CURRICULUM VITAE", profil:"💼 Profil professionnel", competences:"🛠 Compétences", formation:"🎓 Formation", experience:"💻 Expérience", langues:"🌍 Langues", loisirs:"🎯 Loisirs", nonRenseigne:"Non renseigné", outils:"Outils", present:"Présent" },
+    en: { titre:"CURRICULUM VITAE", profil:"💼 Professional Profile", competences:"🛠 Skills", formation:"🎓 Education", experience:"💻 Experience", langues:"🌍 Languages", loisirs:"🎯 Interests", nonRenseigne:"Not provided", outils:"Tools", present:"Present" },
+    es: { titre:"CURRÍCULUM VITAE", profil:"💼 Perfil profesional", competences:"🛠 Competencias", formation:"🎓 Formación", experience:"💻 Experiencia", langues:"🌍 Idiomas", loisirs:"🎯 Aficiones", nonRenseigne:"No especificado", outils:"Herramientas", present:"Actualidad" },
+    zh: { titre:"简历", profil:"💼 职业简介", competences:"🛠 技能", formation:"🎓 教育背景", experience:"💻 工作经验", langues:"🌍 语言", loisirs:"🎯 兴趣爱好", nonRenseigne:"未填写", outils:"工具", present:"至今" }
 };
 
 async function genererCVAutomatique(langue, silencieux){
@@ -4914,36 +4750,121 @@ async function genererCVAutomatique(langue, silencieux){
 
     let libelles = LIBELLES_CV[langue] || LIBELLES_CV.fr;
 
-    // Les 6 champs libres du profil (saisis en français par l'utilisateur)
-    // sont ceux qu'on envoie à la traduction. Les intitulés de sections
-    // (Compétences, Formation...) utilisent le dictionnaire ci-dessus,
-    // plus fiable et instantané qu'une traduction automatique pour du
-    // vocabulaire fixe.
-    let champsFr = [
-        profil.metier || "",
-        profil.competence || "",
-        profil.formation || "",
-        profil.experience || "",
-        profil.langues || "",
-        profil.loisirs || ""
-    ];
+    // Textes libres (saisis en français par l'utilisateur) : ce sont eux qu'on envoie
+    // à la traduction. Les intitulés de sections utilisent le dictionnaire ci-dessus,
+    // plus fiable et instantané. Les noms propres (employeur, école, villes) et les
+    // dates ne sont pas traduits.
+    let aTraduire = [];
 
-    let champs = champsFr;
+    let ref = (texte) => {
+        texte = String(texte || "").trim();
+        if(!texte) return -1;
+        aTraduire.push(texte);
+        return aTraduire.length - 1;
+    };
 
-    if(langue !== "fr"){
+    let exps = (Array.isArray(profil.experiences) && profil.experiences.length) ? profil.experiences : null;
+    let forms = (Array.isArray(profil.formations) && profil.formations.length) ? profil.formations : null;
+    let langs = (Array.isArray(profil.languesDetail) && profil.languesDetail.length) ? profil.languesDetail : null;
+
+    let r = {
+        metier: ref(profil.metier),
+        resume: ref(profil.resume),
+        competence: ref(profil.competence),
+        loisirs: ref(profil.loisirs),
+        experience: exps ? -1 : ref(profil.experience),
+        formation: forms ? -1 : ref(profil.formation),
+        langues: langs ? -1 : ref(profil.langues)
+    };
+
+    let rExps = exps ? exps.map(e => ({
+        poste: ref(e.poste),
+        taches: tachesEnListe(e.taches).map(t => ref(t)),
+        outils: ref(e.outils)
+    })) : [];
+
+    let rForms = forms ? forms.map(f => ref(f.diplome)) : [];
+    let rLangs = langs ? langs.map(l => ref(l.langue + (l.niveau ? " : " + l.niveau : ""))) : [];
+
+    let traduits = aTraduire;
+
+    if(langue !== "fr" && aTraduire.length){
 
         document.getElementById("contenuDocument").innerHTML =
         `<p>🌐 Traduction du CV en cours...</p>`;
 
-        champs = await traduireTextes(champsFr, langue);
+        traduits = await traduireTextes(aTraduire, langue);
 
     }
+
+    let tr = (i) => (i < 0) ? "" : echapperHTMLTraduction(traduits[i] || "");
+    let esc = (t) => echapperHTMLTraduction(t || "");
+    let present = libelles.present || "Présent";
 
     let nomDocument = "CV_" + profil.nom + (langue !== "fr" ? "_" + langue.toUpperCase() : "");
 
     let photoCv = (profil.photo && profil.photoConsent)
         ? `<img src="${profil.photo}" style="width:100px;height:100px;border-radius:50%;object-fit:cover;display:block;margin:0 auto 10px auto;">`
         : "";
+
+    let localisation = [profil.ville, profil.pays].filter(Boolean).filter((v, i, t) =>
+        !(i === 1 && String(t[0]).toLowerCase().includes(String(v).toLowerCase()))
+    ).join(", ");
+
+    // Section profil professionnel : métier visé + résumé
+    let htmlProfil = (r.metier >= 0 ? `<p><b>${tr(r.metier)}</b></p>` : "") +
+                     (r.resume >= 0 ? `<p>${tr(r.resume)}</p>` : "");
+
+    // Section expériences
+    let htmlExperience = "";
+
+    if(exps){
+
+        htmlExperience = exps.map((e, i) => {
+
+            let lieu = [e.employeur, e.ville].filter(Boolean).map(esc).join(", ");
+            let periode = periodeExperience(e, present);
+            let taches = rExps[i].taches.filter(k => k >= 0);
+
+            return `
+            <p><b>${tr(rExps[i].poste)}</b>${lieu ? " — " + lieu : ""}${periode ? "<br><i>" + esc(periode) + "</i>" : ""}</p>
+            ${taches.length ? "<ul>" + taches.map(k => `<li>${tr(k)}</li>`).join("") + "</ul>" : ""}
+            ${rExps[i].outils >= 0 ? `<p>${libelles.outils || "Outils"} : ${tr(rExps[i].outils)}</p>` : ""}
+            `;
+
+        }).join("");
+
+    }else if(r.experience >= 0){
+        htmlExperience = `<p>${tr(r.experience)}</p>`;
+    }
+
+    // Section formations
+    let htmlFormation = "";
+
+    if(forms){
+
+        htmlFormation = forms.map((f, i) => {
+
+            let lieu = [f.etablissement, f.ville].filter(Boolean).map(esc).join(", ");
+
+            return `<p><b>${tr(rForms[i])}</b>${lieu ? " — " + lieu : ""}${f.annee ? " (" + esc(f.annee) + ")" : ""}</p>`;
+
+        }).join("");
+
+    }else if(r.formation >= 0){
+        htmlFormation = `<p>${tr(r.formation)}</p>`;
+    }
+
+    // Section langues
+    let htmlLangues = "";
+
+    if(langs){
+        htmlLangues = "<ul>" + rLangs.filter(k => k >= 0).map(k => `<li>${tr(k)}</li>`).join("") + "</ul>";
+    }else if(r.langues >= 0){
+        htmlLangues = `<p>${tr(r.langues)}</p>`;
+    }
+
+    let section = (titre, contenu) => contenu ? `<h3>${titre}</h3>${contenu}` : "";
 
     let cv = `
 
@@ -4953,58 +4874,25 @@ async function genererCVAutomatique(langue, silencieux){
 
     <h1>${libelles.titre}</h1>
 
+    <h2>${esc(profil.nom)}</h2>
 
-    <h2>${profil.nom}</h2>
+    ${localisation ? `<p>📍 ${esc(localisation)}</p>` : ""}
 
-    <p>📍 ${profil.ville}</p>
-
-    <p>📧 ${profil.email || libelles.nonRenseigne} &nbsp;|&nbsp; 📞 ${profil.contact || libelles.nonRenseigne}</p>
-
+    <p>📧 ${esc(profil.email) || libelles.nonRenseigne} &nbsp;|&nbsp; 📞 ${esc(profil.contact) || libelles.nonRenseigne}</p>
 
     <hr>
 
+    ${section(libelles.profil, htmlProfil)}
 
-    <h3>${libelles.profil}</h3>
+    ${section(libelles.experience, htmlExperience)}
 
-    <p>
-    ${champs[0]}
-    </p>
+    ${section(libelles.formation, htmlFormation)}
 
+    ${section(libelles.competences, r.competence >= 0 ? `<p>${tr(r.competence)}</p>` : "")}
 
-    <h3>${libelles.competences}</h3>
+    ${section(libelles.langues, htmlLangues)}
 
-    <p>
-    ${champs[1]}
-    </p>
-
-
-    <h3>${libelles.formation}</h3>
-
-    <p>
-    ${champs[2]}
-    </p>
-
-
-    <h3>${libelles.experience}</h3>
-
-    <p>
-    ${champs[3]}
-    </p>
-
-
-    <h3>${libelles.langues}</h3>
-
-    <p>
-    ${champs[4]}
-    </p>
-
-
-    <h3>${libelles.loisirs}</h3>
-
-    <p>
-    ${champs[5]}
-    </p>
-
+    ${section(libelles.loisirs, r.loisirs >= 0 ? `<p>${tr(r.loisirs)}</p>` : "")}
 
     </div>
 
@@ -6037,27 +5925,609 @@ function telechargerFichierAjoute(index){
 
 
 //////////////////////////////////////////////////////
+// 👤 PROFIL UNIFIÉ (création + mise à jour) AVEC LISTES
+//
+// Un seul formulaire pour créer ou modifier le profil :
+//   1. Identité (photo, nom, e-mail, téléphone, ville, pays)
+//   2. Résumé professionnel (métier visé + résumé)
+//   3. Expériences (liste)
+//   4. Formations (liste) + niveau d'études
+//   5. Compétences, langues avec niveau (liste), loisirs
+// Les anciens champs (experience, formation, langues) sont recalculés
+// automatiquement à partir des listes : le filtre d'offres, le score et
+// les lettres de motivation continuent donc de fonctionner.
+//////////////////////////////////////////////////////
+
+const NIVEAUX_LANGUE = ["Langue maternelle", "Courant", "Intermédiaire", "Notions"];
+
+function echapperAttr(texte){
+    return String(texte === null || texte === undefined ? "" : texte)
+        .replace(/&/g, "&amp;")
+        .replace(/"/g, "&quot;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+}
+
+function tachesEnListe(valeur){
+    if(Array.isArray(valeur)) return valeur.map(t => String(t).trim()).filter(Boolean);
+    return String(valeur || "").split(/\n+/).map(t => t.trim()).filter(Boolean);
+}
+
+// ---------- Blocs du formulaire ----------
+
+function blocExperienceHTML(e){
+
+    e = e || {};
+
+    return `
+    <div class="bloc-profil" style="border:1px solid #ccc;border-radius:8px;padding:8px;margin:8px 0;">
+        <label>Poste</label>
+        <input class="exp-poste" value="${echapperAttr(e.poste)}" placeholder="Ex : Agent back office">
+        <label>Employeur</label>
+        <input class="exp-employeur" value="${echapperAttr(e.employeur)}" placeholder="Ex : MTN Guinée">
+        <label>Ville / pays</label>
+        <input class="exp-ville" value="${echapperAttr(e.ville)}" placeholder="Ex : Conakry">
+        <label>Début (année)</label>
+        <input class="exp-debut" value="${echapperAttr(e.debut)}" placeholder="2019" inputmode="numeric">
+        <label>Fin (année, ou Présent)</label>
+        <input class="exp-fin" value="${echapperAttr(e.fin)}" placeholder="2021 ou Présent">
+        <label>Tâches principales (une par ligne)</label>
+        <textarea class="exp-taches" rows="3" placeholder="Une tâche par ligne">${echapperHTMLTraduction(tachesEnListe(e.taches).join("\n"))}</textarea>
+        <label>Outils utilisés (facultatif)</label>
+        <input class="exp-outils" value="${echapperAttr(e.outils)}" placeholder="Ex : Excel, logiciel de caisse">
+        <button type="button" onclick="this.closest('.bloc-profil').remove()">🗑️ Supprimer cette expérience</button>
+    </div>
+    `;
+
+}
+
+function blocFormationHTML(f){
+
+    f = f || {};
+
+    return `
+    <div class="bloc-profil" style="border:1px solid #ccc;border-radius:8px;padding:8px;margin:8px 0;">
+        <label>Diplôme</label>
+        <input class="form-diplome" value="${echapperAttr(f.diplome)}" placeholder="Ex : Technicien spécialisé en développement informatique">
+        <label>Établissement</label>
+        <input class="form-etablissement" value="${echapperAttr(f.etablissement)}" placeholder="Ex : École polytechnique de Safi">
+        <label>Ville / pays</label>
+        <input class="form-ville" value="${echapperAttr(f.ville)}" placeholder="Ex : Safi, Maroc">
+        <label>Année</label>
+        <input class="form-annee" value="${echapperAttr(f.annee)}" placeholder="2012" inputmode="numeric">
+        <button type="button" onclick="this.closest('.bloc-profil').remove()">🗑️ Supprimer cette formation</button>
+    </div>
+    `;
+
+}
+
+function blocLangueHTML(l){
+
+    l = l || {};
+
+    let niveaux = NIVEAUX_LANGUE.slice();
+    if(l.niveau && !niveaux.includes(l.niveau)) niveaux.push(l.niveau);
+
+    return `
+    <div class="bloc-profil" style="border:1px solid #ccc;border-radius:8px;padding:8px;margin:8px 0;">
+        <label>Langue</label>
+        <input class="lang-nom" value="${echapperAttr(l.langue)}" placeholder="Ex : Français">
+        <label>Niveau</label>
+        <select class="lang-niveau">
+            <option value="">— Niveau —</option>
+            ${niveaux.map(n => `<option value="${echapperAttr(n)}" ${n === l.niveau ? "selected" : ""}>${echapperHTMLTraduction(n)}</option>`).join("")}
+        </select>
+        <button type="button" onclick="this.closest('.bloc-profil').remove()">🗑️ Supprimer cette langue</button>
+    </div>
+    `;
+
+}
+
+function ajouterBlocExperience(e){
+    document.getElementById("listeExperiences").insertAdjacentHTML("beforeend", blocExperienceHTML(e));
+}
+
+function ajouterBlocFormation(f){
+    document.getElementById("listeFormations").insertAdjacentHTML("beforeend", blocFormationHTML(f));
+}
+
+function ajouterBlocLangue(l){
+    document.getElementById("listeLangues").insertAdjacentHTML("beforeend", blocLangueHTML(l));
+}
+
+// Lit tous les blocs d'une liste ; les blocs entièrement vides sont ignorés.
+function lireBlocsProfil(idConteneur, champs){
+
+    let resultat = [];
+
+    document.querySelectorAll("#" + idConteneur + " .bloc-profil").forEach(bloc => {
+
+        let objet = {};
+        let vide = true;
+
+        Object.keys(champs).forEach(cle => {
+            let el = bloc.querySelector(champs[cle]);
+            let valeur = el ? el.value.trim() : "";
+            objet[cle] = valeur;
+            if(valeur) vide = false;
+        });
+
+        if(!vide) resultat.push(objet);
+
+    });
+
+    return resultat;
+
+}
+
+function blocEstVide(bloc){
+
+    let vide = true;
+
+    bloc.querySelectorAll("input, textarea, select").forEach(el => {
+        if(el.value.trim()) vide = false;
+    });
+
+    return vide;
+
+}
+
+function listeContientDonnees(idConteneur){
+
+    let contient = false;
+
+    document.querySelectorAll("#" + idConteneur + " .bloc-profil").forEach(bloc => {
+        if(!blocEstVide(bloc)) contient = true;
+    });
+
+    return contient;
+
+}
+
+// ---------- Données de départ du formulaire (avec reprise de l'ancien format) ----------
+
+function listesPourFormulaire(profil){
+
+    let experiences = [];
+    let formations = [];
+    let langues = [];
+
+    if(Array.isArray(profil.experiences)){
+        experiences = profil.experiences;
+    }else if(profil.experience && !/^aucune/i.test(profil.experience)){
+        // Ancien profil : tout le texte est repris dans une première expérience
+        experiences = [{ poste: profil.experience }];
+    }
+
+    if(Array.isArray(profil.formations)){
+        formations = profil.formations;
+    }else if(profil.formation){
+        formations = [{ diplome: profil.formation }];
+    }
+
+    if(Array.isArray(profil.languesDetail)){
+        langues = profil.languesDetail;
+    }else if(profil.langues){
+        String(profil.langues).split(/[,;]\s*/).forEach(morceau => {
+            morceau = morceau.trim();
+            if(!morceau) return;
+            let m = morceau.match(/^(.*?)\s*\((.*)\)$/);
+            langues.push(m ? { langue: m[1].trim(), niveau: m[2].trim() } : { langue: morceau, niveau: "" });
+        });
+    }
+
+    return { experiences: experiences, formations: formations, langues: langues };
+
+}
+
+// ---------- Recalcul des anciens champs à partir des listes ----------
+
+function anneeDansTexte(texte){
+    let m = String(texte || "").match(/(?:19|20)\d{2}/);
+    return m ? Number(m[0]) : 0;
+}
+
+function periodeExperience(e, present){
+
+    let debut = String(e.debut || "").trim();
+    let fin = String(e.fin || "").trim();
+
+    if(/^(pr[ée]sent|actuel|en cours|aujourd)/i.test(fin)) fin = present || "Présent";
+
+    if(debut && fin) return debut + " – " + fin;
+    if(debut) return debut + " – " + (present || "Présent");
+
+    return fin;
+
+}
+
+// Total d'années d'expérience (les périodes qui se chevauchent ne sont comptées qu'une fois)
+function totalAnneesExperience(experiences){
+
+    let anneeCourante = new Date().getFullYear();
+    let intervalles = [];
+
+    experiences.forEach(e => {
+
+        let debut = anneeDansTexte(e.debut);
+        if(!debut) return;
+
+        let fin = anneeDansTexte(e.fin) || anneeCourante;
+        if(fin < debut) return;
+
+        intervalles.push([debut, fin]);
+
+    });
+
+    intervalles.sort((a, b) => a[0] - b[0]);
+
+    let total = 0;
+    let courant = null;
+
+    intervalles.forEach(iv => {
+        if(!courant){
+            courant = [iv[0], iv[1]];
+        }else if(iv[0] <= courant[1]){
+            courant[1] = Math.max(courant[1], iv[1]);
+        }else{
+            total += courant[1] - courant[0];
+            courant = [iv[0], iv[1]];
+        }
+    });
+
+    if(courant) total += courant[1] - courant[0];
+
+    return total;
+
+}
+
+function recalculerChampsProfil(profil){
+
+    let exps = profil.experiences || [];
+    let forms = profil.formations || [];
+    let langs = profil.languesDetail || [];
+
+    if(exps.length){
+
+        let texte = exps.map(e => {
+            let ligne = e.poste || "";
+            if(e.employeur) ligne += (ligne ? " chez " : "") + e.employeur;
+            let periode = periodeExperience(e);
+            if(periode) ligne += " (" + periode + ")";
+            return ligne;
+        }).filter(Boolean).join(" ; ");
+
+        let total = totalAnneesExperience(exps);
+        if(total > 0) texte += " — " + total + (total > 1 ? " ans" : " an") + " d'expérience au total";
+
+        profil.experience = texte || "Aucune expérience";
+
+    }else{
+        profil.experience = "Aucune expérience";
+    }
+
+    profil.formation = forms.map(f => f.diplome).filter(Boolean).join(" ; ");
+
+    profil.langues = langs.map(l => l.langue + (l.niveau ? " (" + l.niveau + ")" : "")).join(", ");
+
+}
+
+// ---------- Formulaire unifié ----------
+
+function afficherFormulaireProfil(profil, creation){
+
+    let listes = listesPourFormulaire(profil);
+
+    document.getElementById("messageAssistant").innerHTML = creation
+        ? "👋 Bienvenue ! Créons votre profil professionnel. Vous pouvez remplir le formulaire à la main, ou ajouter votre CV dans l'onglet Documents puis appuyer sur « Remplir depuis mon CV ». Le <b>métier recherché</b> est le champ le plus important."
+        : "✏️ Modifiez les informations ci-dessous, puis validez. Le <b>métier recherché</b> est le champ le plus important : c'est lui qui détermine les offres qui vous seront proposées.";
+
+    document.getElementById("actionsAssistant").innerHTML = `
+
+    <button type="button" onclick="remplirProfilDepuisCV()">📄 Remplir depuis mon CV</button>
+    <div id="messageRemplissageCV"></div>
+
+    <h4>👤 1. Identité</h4>
+
+    <label>Photo de profil (optionnelle)</label>
+    ${profil.photo ? `<img id="apercuPhotoProfil" src="${profil.photo}" style="width:100px;height:100px;border-radius:50%;object-fit:cover;display:block;">` : `<img id="apercuPhotoProfil" style="width:100px;height:100px;border-radius:50%;object-fit:cover;display:none;">`}
+    <input type="file" id="modifPhoto" accept="image/*">
+    <small>Conseil : photo nette, fond clair et uni, cadrage classique.</small>
+
+    <label>
+    <input type="checkbox" id="modifPhotoConsent" ${profil.photoConsent ? "checked" : ""}>
+    Afficher ma photo sur mon CV
+    </label>
+
+    <label>Nom</label>
+    <input id="modifNom" value="${echapperAttr(profil.nom)}">
+
+    <label>Email</label>
+    <input id="modifEmail" type="email" value="${echapperAttr(profil.email)}">
+
+    <label>Contact (téléphone)</label>
+    <input id="modifContact" value="${echapperAttr(profil.contact)}">
+
+    <label>Ville</label>
+    <input id="modifVille" value="${echapperAttr(profil.ville)}">
+
+    <label>Pays de résidence</label>
+    <input id="modifPays" value="${echapperAttr(profil.pays || 'Guinée')}">
+
+    <h4>💼 2. Résumé professionnel</h4>
+
+    <label>Métier recherché</label>
+    <input id="modifMetier" value="${echapperAttr(profil.metier)}" placeholder="Ex : Comptable, Électricien, Enseignant...">
+
+    <label>Résumé (2 à 3 lignes : métier, années d'expérience, points forts, outils)</label>
+    <textarea id="modifResume" rows="4" placeholder="Ex : Comptable avec 5 ans d'expérience en PME. Rigoureux, à l'aise avec Excel et les logiciels de gestion.">${echapperHTMLTraduction(profil.resume || "")}</textarea>
+
+    <h4>🧰 3. Expériences</h4>
+
+    <div id="listeExperiences"></div>
+    <button type="button" onclick="ajouterBlocExperience()">➕ Ajouter une expérience</button>
+
+    <label>Niveau d'expérience (sert à masquer les offres trop avancées)</label>
+    <select id="modifNiveauExp">
+        <option value="0" ${!profil.niveauExp ? "selected" : ""}>Automatique (d'après mes expériences)</option>
+        <option value="1" ${profil.niveauExp === 1 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[1]}</option>
+        <option value="2" ${profil.niveauExp === 2 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[2]}</option>
+        <option value="3" ${profil.niveauExp === 3 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[3]}</option>
+        <option value="4" ${profil.niveauExp === 4 ? "selected" : ""}>${NIVEAUX_EXPERIENCE[4]}</option>
+    </select>
+
+    <h4>🎓 4. Formations</h4>
+
+    <div id="listeFormations"></div>
+    <button type="button" onclick="ajouterBlocFormation()">➕ Ajouter une formation</button>
+
+    <label>Niveau d'études</label>
+    <select id="modifNiveau">
+        <option value="0" ${!niveauChoisiProfil(profil) ? "selected" : ""}>Automatique (d'après mes formations)</option>
+        ${[1,2,3,4,5,6,7,8].map(n => `<option value="${n}" ${niveauChoisiProfil(profil) === n ? "selected" : ""}>${NIVEAUX_ETUDES[n]}</option>`).join("")}
+    </select>
+
+    <h4>🛠 5. Compétences et langues</h4>
+
+    <label>Compétences (séparées par des virgules : outils, logiciels, savoir-faire)</label>
+    <input id="modifCompetence" value="${echapperAttr(profil.competence)}" placeholder="Ex : Excel, saisie de données, gestion de stock">
+
+    <label>Langues</label>
+    <div id="listeLangues"></div>
+    <button type="button" onclick="ajouterBlocLangue()">➕ Ajouter une langue</button>
+
+    <label>Loisirs</label>
+    <input id="modifLoisirs" value="${echapperAttr(profil.loisirs)}">
+
+    <h4>⚙️ Recherche d'emploi</h4>
+
+    <label>Mode de travail préféré</label>
+    <select id="modifPreference">
+        <option value="" ${!profil.preference ? "selected" : ""}>Peu importe</option>
+        <option value="presentiel" ${profil.preference === "presentiel" ? "selected" : ""}>Présentiel</option>
+        <option value="distance" ${profil.preference === "distance" ? "selected" : ""}>À distance</option>
+        <option value="hybride" ${profil.preference === "hybride" ? "selected" : ""}>Hybride</option>
+    </select>
+
+    <button onclick="enregistrerModificationsProfil()">${creation ? "✅ Créer mon profil" : "💾 Enregistrer les modifications"}</button>
+    ${creation ? "" : `<button onclick="afficherProfilIA()">Annuler</button>`}
+
+    `;
+
+    // Listes : au moins un bloc vide pour guider la saisie
+    (listes.experiences.length ? listes.experiences : [{}]).forEach(e => ajouterBlocExperience(e));
+    (listes.formations.length ? listes.formations : [{}]).forEach(f => ajouterBlocFormation(f));
+    (listes.langues.length ? listes.langues : [{}]).forEach(l => ajouterBlocLangue(l));
+
+    // Prévisualisation immédiate dès qu'un fichier est choisi
+    document.getElementById("modifPhoto").addEventListener("change", async function(e){
+        let fichier = e.target.files[0];
+        if(!fichier) return;
+
+        try {
+            let dataUrl = await redimensionnerPhoto(fichier);
+            let apercu = document.getElementById("apercuPhotoProfil");
+            apercu.src = dataUrl;
+            apercu.style.display = "block";
+        } catch(erreur){
+            alert("Impossible de traiter cette image.");
+        }
+    });
+
+}
+
+function modifierProfilFormulaire(){
+
+    let profil = JSON.parse(localStorage.getItem("profil"));
+
+    if(!profil){
+        demarrerCreationProfil();
+        return;
+    }
+
+    afficherFormulaireProfil(profil, false);
+
+}
+
+// Création du profil : même formulaire que la modification (remplace l'ancien
+// assistant question par question, qui reste dans le fichier sans être utilisé).
+function demarrerCreationProfil(){
+    afficherFormulaireProfil({}, true);
+}
+
+function finaliserCreationProfil(){
+
+    document.getElementById("messageAssistant").innerHTML =
+    "🎉 Votre profil professionnel est terminé.<br><br>🤖 Je vais maintenant analyser les opportunités adaptées à votre profil.";
+
+    document.getElementById("actionsAssistant").innerHTML =
+    "🤖 Recherche des opportunités adaptées...";
+
+    setTimeout(() => {
+        rechercherOffresAPI();
+    }, 1500);
+
+    afficherProfilIA();
+
+    afficherRechercheExterne();
+
+    ajouterNotificationUnique(
+        "✅ Votre profil professionnel a été créé.",
+        "profilSection"
+    );
+
+    signalerSection(
+        "profilSection",
+        "Votre profil est prêt, rendez-vous dans la section 👤 Mon profil pour le consulter."
+    );
+
+}
+
+async function enregistrerModificationsProfil(){
+
+    let existant = JSON.parse(localStorage.getItem("profil"));
+    let creation = !existant;
+    let profil = existant || {};
+
+    let champ = (id) => {
+        let el = document.getElementById(id);
+        return el ? el.value.trim() : "";
+    };
+
+    profil.nom = champ("modifNom");
+    profil.email = champ("modifEmail");
+    profil.contact = champ("modifContact");
+    profil.ville = champ("modifVille");
+    profil.pays = champ("modifPays") || "Guinée";
+    profil.metier = champ("modifMetier");
+    profil.resume = champ("modifResume");
+    profil.competence = champ("modifCompetence");
+    profil.loisirs = champ("modifLoisirs");
+    profil.niveau = Number(document.getElementById("modifNiveau").value) || null;
+    profil.niveauV = 3;
+    profil.niveauExp = Number(document.getElementById("modifNiveauExp").value) || 0;
+    profil.preference = document.getElementById("modifPreference").value;
+    localStorage.removeItem("elargirRecherche");
+
+    profil.experiences = lireBlocsProfil("listeExperiences", {
+        poste: ".exp-poste", employeur: ".exp-employeur", ville: ".exp-ville",
+        debut: ".exp-debut", fin: ".exp-fin", taches: ".exp-taches", outils: ".exp-outils"
+    }).map(e => { e.taches = tachesEnListe(e.taches); return e; });
+
+    profil.formations = lireBlocsProfil("listeFormations", {
+        diplome: ".form-diplome", etablissement: ".form-etablissement",
+        ville: ".form-ville", annee: ".form-annee"
+    });
+
+    profil.languesDetail = lireBlocsProfil("listeLangues", {
+        langue: ".lang-nom", niveau: ".lang-niveau"
+    }).filter(l => l.langue);
+
+    if(!profil.nom || !profil.metier){
+        alert("Le nom et le métier recherché sont obligatoires.");
+        return;
+    }
+
+    // Anciens champs (experience, formation, langues) recalculés depuis les listes
+    recalculerChampsProfil(profil);
+
+    // Photo : si un nouveau fichier a été choisi, on le traite ;
+    // sinon on garde la photo déjà enregistrée (le cas échéant).
+    let fichierPhoto = document.getElementById("modifPhoto").files[0];
+    if(fichierPhoto){
+        try {
+            profil.photo = await redimensionnerPhoto(fichierPhoto);
+        } catch(erreur){
+            alert("Impossible de traiter la photo, elle n'a pas été enregistrée.");
+        }
+    }
+
+    profil.photoConsent = document.getElementById("modifPhotoConsent").checked;
+
+    localStorage.setItem("profil", JSON.stringify(profil));
+
+    if(creation){
+        finaliserCreationProfil();
+        return;
+    }
+
+    afficherProfilIA();
+
+    document.getElementById("messageAssistant").innerHTML =
+    "✅ Profil mis à jour. Relancez une recherche pour actualiser vos offres recommandées selon vos nouvelles informations.";
+
+    document.getElementById("actionsAssistant").innerHTML = `
+    <button onclick="assistantIA()">🔄 Relancer la recherche avec mon profil à jour</button>
+    `;
+
+}
+
+// ---------- Affichage du profil (section « Mon profil ») ----------
+
+function htmlExperiencesProfil(profil){
+
+    if(Array.isArray(profil.experiences) && profil.experiences.length){
+
+        return "<p>💻 <b>Expériences</b></p>" + profil.experiences.map(e => {
+            let periode = periodeExperience(e);
+            return "<p>• <b>" + echapperHTMLTraduction(e.poste || "") + "</b>" +
+                (e.employeur ? " — " + echapperHTMLTraduction(e.employeur) : "") +
+                (periode ? " (" + echapperHTMLTraduction(periode) + ")" : "") + "</p>";
+        }).join("");
+
+    }
+
+    return "<p>💻 " + echapperHTMLTraduction(profil.experience || "") + "</p>";
+
+}
+
+function htmlFormationsProfil(profil){
+
+    if(Array.isArray(profil.formations) && profil.formations.length){
+
+        return "<p>🎓 <b>Formations</b></p>" + profil.formations.map(f => {
+            let lieu = [f.etablissement, f.ville].filter(Boolean).join(", ");
+            return "<p>• <b>" + echapperHTMLTraduction(f.diplome || "") + "</b>" +
+                (lieu ? " — " + echapperHTMLTraduction(lieu) : "") +
+                (f.annee ? " (" + echapperHTMLTraduction(f.annee) + ")" : "") + "</p>";
+        }).join("");
+
+    }
+
+    return "<p>🎓 " + echapperHTMLTraduction(profil.formation || "") + "</p>";
+
+}
+
+
+//////////////////////////////////////////////////////
 // 📄 REMPLIR LE FORMULAIRE DE PROFIL DEPUIS UN CV (onglet Documents)
 //
-// À coller à la FIN de script.js.
-// Utilise le CV le plus récent de type « CV » ; sinon propose de choisir parmi les fichiers ajoutés,
-// en réutilisant extraireTexteDocument() (PDF, Word, .doc, image/OCR, .txt),
-// puis envoie le texte au Worker (/api/extract-profil).
+// À coller à la FIN de script.js (après le bloc « PROFIL UNIFIÉ »).
+// Utilise le CV le plus récent de type « CV » ; sinon propose de choisir parmi
+// les fichiers ajoutés. Réutilise extraireTexteDocument() (PDF, Word, .doc,
+// image/OCR, .txt), puis envoie le texte au Worker (/api/extract-profil).
+// Remplit aussi les listes d'expériences, de formations et de langues.
 // Rien n'est enregistré tant que l'utilisateur ne clique pas sur « Enregistrer ».
 //////////////////////////////////////////////////////
 
+// Champs simples du formulaire
 const CHAMPS_PROFIL_CV = [
     { cle: "nom",        id: "modifNom",        libelle: "Nom" },
     { cle: "email",      id: "modifEmail",      libelle: "Email" },
     { cle: "contact",    id: "modifContact",    libelle: "Téléphone" },
     { cle: "ville",      id: "modifVille",      libelle: "Ville" },
-    { cle: "metier",     id: "modifMetier",     libelle: "Métier recherché" },
-    { cle: "competence", id: "modifCompetence", libelle: "Compétences" },
-    { cle: "formation",  id: "modifFormation",  libelle: "Formation" },
     { cle: "pays",       id: "modifPays",       libelle: "Pays" },
-    { cle: "experience", id: "modifExperience", libelle: "Expérience" },
-    { cle: "langues",    id: "modifLangues",    libelle: "Langues" },
+    { cle: "metier",     id: "modifMetier",     libelle: "Métier recherché" },
+    { cle: "resume",     id: "modifResume",     libelle: "Résumé" },
+    { cle: "competence", id: "modifCompetence", libelle: "Compétences" },
     { cle: "loisirs",    id: "modifLoisirs",    libelle: "Loisirs" }
+];
+
+// Listes du formulaire
+const LISTES_PROFIL_CV = [
+    { cle: "experiences", conteneur: "listeExperiences", libelle: "Expériences", ajouter: (x) => ajouterBlocExperience(x) },
+    { cle: "formations",  conteneur: "listeFormations",  libelle: "Formations",  ajouter: (x) => ajouterBlocFormation(x) },
+    { cle: "langues",     conteneur: "listeLangues",     libelle: "Langues",     ajouter: (x) => ajouterBlocLangue(x) }
 ];
 
 // Fichiers réellement envoyés par l'utilisateur (pas les CV générés par l'appli)
@@ -6139,7 +6609,7 @@ async function remplirProfilDepuisCV(indexChoisi){
             throw new Error("Aucun texte lisible dans ce CV (PDF scanné ?). Ajoute-le en .docx, en PDF avec texte, ou en photo.");
         }
 
-        zone.innerHTML = "🤖 Analyse du CV en cours...";
+        zone.innerHTML = "🤖 Analyse du CV en cours (cela peut prendre une dizaine de secondes)...";
 
         let reponse;
 
@@ -6170,7 +6640,7 @@ async function remplirProfilDepuisCV(indexChoisi){
 
 function appliquerProfilExtraitDuCV(p, zone){
 
-    // Champs texte : on regarde lesquels contiennent déjà autre chose
+    // 1) Champs qui contiennent déjà autre chose que ce que dit le CV
     let conflits = [];
 
     CHAMPS_PROFIL_CV.forEach(c => {
@@ -6183,6 +6653,12 @@ function appliquerProfilExtraitDuCV(p, zone){
             conflits.push(c.libelle);
         }
 
+    });
+
+    LISTES_PROFIL_CV.forEach(l => {
+        if(Array.isArray(p[l.cle]) && p[l.cle].length && listeContientDonnees(l.conteneur)){
+            conflits.push(l.libelle);
+        }
     });
 
     let selectNiveau = document.getElementById("modifNiveau");
@@ -6199,12 +6675,13 @@ function appliquerProfilExtraitDuCV(p, zone){
         remplacer = confirm(
             "Certaines infos du CV sont différentes de celles déjà saisies (" + conflits.join(", ") + ").\n\n" +
             "OK = remplacer par celles du CV\n" +
-            "Annuler = ne remplir que les champs vides"
+            "Annuler = ne remplir que ce qui est vide"
         );
     }
 
     let remplis = [];
 
+    // 2) Champs simples
     CHAMPS_PROFIL_CV.forEach(c => {
 
         let el = document.getElementById(c.id);
@@ -6219,17 +6696,34 @@ function appliquerProfilExtraitDuCV(p, zone){
 
     });
 
+    // 3) Niveau d'études
     if(selectNiveau && niveauCV && selectNiveau.querySelector('option[value="' + niveauCV + '"]')){
 
-        if(!niveauActuel || remplacer){
-            if(niveauActuel !== niveauCV){
-                selectNiveau.value = String(niveauCV);
-                marquerChampRempli(selectNiveau);
-                remplis.push("Niveau d'études");
-            }
+        if((!niveauActuel || remplacer) && niveauActuel !== niveauCV){
+            selectNiveau.value = String(niveauCV);
+            marquerChampRempli(selectNiveau);
+            remplis.push("Niveau d'études");
         }
 
     }
+
+    // 4) Listes : remplacées si on a dit OK, ou remplies seulement si elles sont vides
+    LISTES_PROFIL_CV.forEach(l => {
+
+        let elements = p[l.cle];
+        if(!Array.isArray(elements) || elements.length === 0) return;
+
+        let conteneur = document.getElementById(l.conteneur);
+        if(!conteneur) return;
+
+        if(listeContientDonnees(l.conteneur) && !remplacer) return;
+
+        conteneur.innerHTML = "";
+        elements.forEach(x => l.ajouter(x));
+        conteneur.querySelectorAll(".bloc-profil").forEach(b => { b.style.backgroundColor = "#fff8d6"; });
+        remplis.push(l.libelle);
+
+    });
 
     if(remplis.length === 0){
         zone.innerHTML = "ℹ️ Rien de nouveau à remplir : le formulaire contient déjà les infos de ton CV (ou le CV ne contient pas ces infos).";
@@ -6237,8 +6731,8 @@ function appliquerProfilExtraitDuCV(p, zone){
     }
 
     zone.innerHTML =
-    "✅ Rempli depuis le CV : <b>" + remplis.join(", ") + "</b> (champs surlignés en jaune).<br>" +
-    "L'analyse peut se tromper : vérifie surtout le <b>métier recherché</b>, puis clique sur « Enregistrer les modifications ». " +
-    "Rien n'est enregistré avant.";
+    "✅ Rempli depuis le CV : <b>" + remplis.join(", ") + "</b> (surligné en jaune).<br>" +
+    "L'analyse peut se tromper : vérifie surtout le <b>métier recherché</b>, les dates et les tâches de chaque expérience, " +
+    "puis clique sur le bouton d'enregistrement en bas. Rien n'est enregistré avant.";
 
 }
