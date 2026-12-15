@@ -1879,6 +1879,115 @@ async function gererCredits(request, env, ctx) {
   return rep;
 }
 
+// ============================================================
+// 📄 /api/extract-profil — remplit le profil à partir du texte d'un CV
+//
+// À COLLER dans index.js, juste AVANT la ligne « export default { ».
+// Puis ajouter la route (voir étape 2 dans le message).
+// ============================================================
+
+// Le gros modèle d'abord (plus fiable pour lire un CV), le petit en secours.
+const MODELES_IA_PROFIL = ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-3.1-8b-instruct-fast"];
+
+function nettoyerChampProfil(valeur, max) {
+  if (valeur === null || valeur === undefined) return "";
+  if (Array.isArray(valeur)) valeur = valeur.join(", ");
+  let v = String(valeur).replace(/\s+/g, " ").trim();
+  if (/^(null|none|n\/a|non précisé|non precise|inconnu|undefined)$/i.test(v)) return "";
+  return v.slice(0, max);
+}
+
+async function gererExtraireProfil(request) {
+  if (!ENV_AI) return jsonResponse({ erreur: "Binding AI absent (voir wrangler.toml)" }, 500);
+
+  let corps = {};
+  try { corps = await request.json(); } catch (e) {}
+  const texte = String(corps.texte || "").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim().slice(0, 12000);
+
+  if (texte.length < 40) {
+    return jsonResponse({ erreur: "Le texte du CV est vide ou illisible." }, 400);
+  }
+
+  const consigne =
+    "Tu lis le texte d'un CV. Réponds UNIQUEMENT par un objet JSON, sans autre texte. " +
+    "N'invente RIEN : si une information n'est pas écrite dans le CV, mets null.\n" +
+    'Format : {"nom":string|null,"email":string|null,"contact":string|null,"ville":string|null,"pays":string|null,' +
+    '"metier":string|null,"competence":string|null,"formation":string|null,"niveau":1-8|null,' +
+    '"experience":string|null,"langues":string|null,"loisirs":string|null}\n' +
+    "Règles :\n" +
+    "- nom : prénom et nom de la personne.\n" +
+    "- contact : numéro de téléphone tel qu'écrit dans le CV.\n" +
+    "- ville / pays : lieu de résidence actuel.\n" +
+    "- metier : le poste visé, tel qu'écrit en titre ou en objectif du CV ; sinon le poste le plus récent ou le plus représentatif.\n" +
+    "- competence : les compétences, séparées par des virgules.\n" +
+    "- formation : le diplôme le plus élevé (intitulé court, par exemple « Technicien spécialisé en développement informatique »).\n" +
+    "- niveau : niveau d'études du diplôme le plus élevé : 1 aucun diplôme, 2 BEPC, 3 Baccalauréat, " +
+    "4 Bac+2 (BTS, DUT, technicien supérieur ou spécialisé), 5 Licence (Bac+3), 6 Master ou Ingénieur (Bac+5), 7 Doctorat, " +
+    "8 formation professionnelle ou technique sans équivalence. Mets null si tu hésites.\n" +
+    "- experience : une courte phrase avec les principaux postes et leurs durées, comme dans le CV " +
+    "(par exemple « Agent back office chez MTN Guinée (2 ans) »).\n" +
+    "- langues : les langues parlées, séparées par des virgules. loisirs : les centres d'intérêt, séparés par des virgules.";
+
+  let extrait = null;
+  let modeleUtilise = "";
+
+  for (const modele of MODELES_IA_PROFIL) {
+    try {
+      const sortie = await ENV_AI.run(modele, {
+        messages: [
+          { role: "system", content: consigne },
+          { role: "user", content: "Texte du CV :\n\n" + texte },
+        ],
+        max_tokens: 800,
+        temperature: 0.1,
+      });
+      const json = extraireJsonIA(sortie);
+      if (json && typeof json === "object") { extrait = json; modeleUtilise = modele; break; }
+    } catch (e) { /* on essaie le modèle suivant */ }
+  }
+
+  if (!extrait) {
+    return jsonResponse({ erreur: "L'IA n'a pas réussi à lire ce CV. Réessaie dans un moment." }, 502);
+  }
+
+  const profil = {
+    nom: nettoyerChampProfil(extrait.nom, 80),
+    email: nettoyerChampProfil(extrait.email, 120).toLowerCase(),
+    contact: nettoyerChampProfil(extrait.contact, 40),
+    ville: nettoyerChampProfil(extrait.ville, 60),
+    pays: nettoyerChampProfil(extrait.pays, 60),
+    metier: nettoyerChampProfil(extrait.metier, 100),
+    competence: nettoyerChampProfil(extrait.competence, 300),
+    formation: nettoyerChampProfil(extrait.formation, 200),
+    niveau: 0,
+    experience: nettoyerChampProfil(extrait.experience, 400),
+    langues: nettoyerChampProfil(extrait.langues, 150),
+    loisirs: nettoyerChampProfil(extrait.loisirs, 150),
+  };
+
+  const n = Number(extrait.niveau);
+  if (Number.isInteger(n) && n >= 1 && n <= 8) profil.niveau = n;
+
+  // Anti-invention : l'e-mail et le téléphone doivent vraiment figurer dans le texte du CV.
+  // Sinon on les cherche directement dans le texte (sans IA).
+  const texteBas = texte.toLowerCase();
+  if (!profil.email || !texteBas.includes(profil.email)) {
+    const m = texte.match(/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/);
+    profil.email = m ? m[0].toLowerCase() : "";
+  }
+
+  const chiffresTexte = texte.replace(/\D/g, "");
+  const chiffresContact = profil.contact.replace(/\D/g, "");
+  if (chiffresContact.length < 8 || !chiffresTexte.includes(chiffresContact)) {
+    profil.contact = "";
+    for (const m of texte.matchAll(/\+?\d[\d\s.\-()]{7,}\d/g)) {
+      if (m[0].replace(/\D/g, "").length >= 9) { profil.contact = m[0].trim(); break; }
+    }
+  }
+
+  return jsonResponse({ ok: true, profil, modele: modeleUtilise });
+}
+
 export default {
   async fetch(request, env, ctx) {
     ENV_AI = env.AI || null;
@@ -1915,6 +2024,9 @@ export default {
       }
       if (url.pathname === "/api/score" && request.method === "POST") {
         return await gererScore(request);
+      }
+      if (url.pathname === "/api/extract-profil" && request.method === "POST") {
+        return await gererExtraireProfil(request);
       }
 
       return jsonResponse({ erreur: "Route inconnue" }, 404);
