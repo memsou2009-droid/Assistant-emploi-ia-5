@@ -876,6 +876,9 @@ function modifierProfilFormulaire(){
 
     document.getElementById("actionsAssistant").innerHTML = `
 
+    <button type="button" onclick="remplirProfilDepuisCV()">📄 Remplir depuis mon CV</button>
+    <div id="messageRemplissageCV"></div>
+
     <label>Photo de profil (optionnelle)</label>
     ${profil.photo ? `<img id="apercuPhotoProfil" src="${profil.photo}" style="width:100px;height:100px;border-radius:50%;object-fit:cover;display:block;">` : `<img id="apercuPhotoProfil" style="width:100px;height:100px;border-radius:50%;object-fit:cover;display:none;">`}
     <input type="file" id="modifPhoto" accept="image/*">
@@ -6030,4 +6033,181 @@ function telechargerFichierAjoute(index){
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(u), 10000);
     }).catch(() => alert("Téléchargement impossible."));
+}
+
+
+//////////////////////////////////////////////////////
+// 📄 REMPLIR LE FORMULAIRE DE PROFIL DEPUIS UN CV (onglet Documents)
+//
+// À coller à la FIN de script.js.
+// Utilise le CV le plus récent ajouté dans l'onglet Documents (type « CV »),
+// en réutilisant extraireTexteDocument() (PDF, Word, .doc, image/OCR, .txt),
+// puis envoie le texte au Worker (/api/extract-profil).
+// Rien n'est enregistré tant que l'utilisateur ne clique pas sur « Enregistrer ».
+//////////////////////////////////////////////////////
+
+const CHAMPS_PROFIL_CV = [
+    { cle: "nom",        id: "modifNom",        libelle: "Nom" },
+    { cle: "email",      id: "modifEmail",      libelle: "Email" },
+    { cle: "contact",    id: "modifContact",    libelle: "Téléphone" },
+    { cle: "ville",      id: "modifVille",      libelle: "Ville" },
+    { cle: "metier",     id: "modifMetier",     libelle: "Métier recherché" },
+    { cle: "competence", id: "modifCompetence", libelle: "Compétences" },
+    { cle: "formation",  id: "modifFormation",  libelle: "Formation" },
+    { cle: "pays",       id: "modifPays",       libelle: "Pays" },
+    { cle: "experience", id: "modifExperience", libelle: "Expérience" },
+    { cle: "langues",    id: "modifLangues",    libelle: "Langues" },
+    { cle: "loisirs",    id: "modifLoisirs",    libelle: "Loisirs" }
+];
+
+function trouverCVAjoute(){
+
+    let documents = JSON.parse(localStorage.getItem("documents")) || [];
+
+    // Seulement les vrais fichiers envoyés (data:...) de type CV, pas les CV générés par l'appli
+    let cvs = documents.filter(d =>
+        /cv|curriculum/i.test(d.type || "") &&
+        d.contenu && d.contenu.startsWith("data:")
+    );
+
+    return cvs.length ? cvs[cvs.length - 1] : null;
+
+}
+
+function marquerChampRempli(el){
+
+    el.style.backgroundColor = "#fff8d6";
+
+    el.addEventListener("input", function retirer(){
+        el.style.backgroundColor = "";
+        el.removeEventListener("input", retirer);
+    });
+
+}
+
+async function remplirProfilDepuisCV(){
+
+    let zone = document.getElementById("messageRemplissageCV");
+    if(!zone) return;
+
+    let cv = trouverCVAjoute();
+
+    if(!cv){
+        zone.innerHTML = "⚠️ Aucun CV trouvé. Ajoute d'abord ton CV (type « CV ») dans l'onglet Documents, puis reviens ici.";
+        return;
+    }
+
+    zone.innerHTML = "⏳ Lecture du CV « " + echapperHTMLTraduction(cv.nom) + " »...";
+
+    try{
+
+        let paragraphes = await extraireTexteDocument(cv, zone);
+        let texte = paragraphes.join("\n");
+
+        if(texte.trim().length < 40){
+            throw new Error("Aucun texte lisible dans ce CV (PDF scanné ?). Ajoute-le en .docx, en PDF avec texte, ou en photo.");
+        }
+
+        zone.innerHTML = "🤖 Analyse du CV en cours...";
+
+        let reponse;
+
+        try{
+            reponse = await fetch(URL_WORKER_API + "/api/extract-profil", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ texte: texte })
+            });
+        }catch(e){
+            throw new Error("Connexion impossible : vérifie ta connexion internet puis réessaie.");
+        }
+
+        let donnees = {};
+        try{ donnees = await reponse.json(); }catch(e){}
+
+        if(!reponse.ok || !donnees.profil){
+            throw new Error(donnees.erreur || "L'analyse du CV a échoué. Réessaie dans un moment.");
+        }
+
+        appliquerProfilExtraitDuCV(donnees.profil, zone);
+
+    }catch(erreur){
+        zone.innerHTML = "⚠️ " + echapperHTMLTraduction(erreur.message || "Erreur inconnue.");
+    }
+
+}
+
+function appliquerProfilExtraitDuCV(p, zone){
+
+    // Champs texte : on regarde lesquels contiennent déjà autre chose
+    let conflits = [];
+
+    CHAMPS_PROFIL_CV.forEach(c => {
+
+        let el = document.getElementById(c.id);
+        if(!el || !p[c.cle]) return;
+
+        let actuel = el.value.trim().toLowerCase();
+        if(actuel && actuel !== String(p[c.cle]).trim().toLowerCase()){
+            conflits.push(c.libelle);
+        }
+
+    });
+
+    let selectNiveau = document.getElementById("modifNiveau");
+    let niveauCV = Number(p.niveau) || 0;
+    let niveauActuel = selectNiveau ? Number(selectNiveau.value) || 0 : 0;
+
+    if(niveauCV && niveauActuel && niveauCV !== niveauActuel){
+        conflits.push("Niveau d'études");
+    }
+
+    let remplacer = true;
+
+    if(conflits.length){
+        remplacer = confirm(
+            "Certaines infos du CV sont différentes de celles déjà saisies (" + conflits.join(", ") + ").\n\n" +
+            "OK = remplacer par celles du CV\n" +
+            "Annuler = ne remplir que les champs vides"
+        );
+    }
+
+    let remplis = [];
+
+    CHAMPS_PROFIL_CV.forEach(c => {
+
+        let el = document.getElementById(c.id);
+        if(!el || !p[c.cle]) return;
+
+        if(el.value.trim() && !remplacer) return;
+        if(el.value.trim() === String(p[c.cle]).trim()) return;
+
+        el.value = p[c.cle];
+        marquerChampRempli(el);
+        remplis.push(c.libelle);
+
+    });
+
+    if(selectNiveau && niveauCV && selectNiveau.querySelector('option[value="' + niveauCV + '"]')){
+
+        if(!niveauActuel || remplacer){
+            if(niveauActuel !== niveauCV){
+                selectNiveau.value = String(niveauCV);
+                marquerChampRempli(selectNiveau);
+                remplis.push("Niveau d'études");
+            }
+        }
+
+    }
+
+    if(remplis.length === 0){
+        zone.innerHTML = "ℹ️ Rien de nouveau à remplir : le formulaire contient déjà les infos de ton CV (ou le CV ne contient pas ces infos).";
+        return;
+    }
+
+    zone.innerHTML =
+    "✅ Rempli depuis le CV : <b>" + remplis.join(", ") + "</b> (champs surlignés en jaune).<br>" +
+    "L'analyse peut se tromper : vérifie surtout le <b>métier recherché</b>, puis clique sur « Enregistrer les modifications ». " +
+    "Rien n'est enregistré avant.";
+
 }
