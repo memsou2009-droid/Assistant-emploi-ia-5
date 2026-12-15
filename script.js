@@ -6040,7 +6040,7 @@ function telechargerFichierAjoute(index){
 // 📄 REMPLIR LE FORMULAIRE DE PROFIL DEPUIS UN CV (onglet Documents)
 //
 // À coller à la FIN de script.js.
-// Utilise le CV le plus récent ajouté dans l'onglet Documents (type « CV »),
+// Utilise le CV le plus récent de type « CV » ; sinon propose de choisir parmi les fichiers ajoutés,
 // en réutilisant extraireTexteDocument() (PDF, Word, .doc, image/OCR, .txt),
 // puis envoie le texte au Worker (/api/extract-profil).
 // Rien n'est enregistré tant que l'utilisateur ne clique pas sur « Enregistrer ».
@@ -6060,17 +6060,19 @@ const CHAMPS_PROFIL_CV = [
     { cle: "loisirs",    id: "modifLoisirs",    libelle: "Loisirs" }
 ];
 
-function trouverCVAjoute(){
+// Fichiers réellement envoyés par l'utilisateur (pas les CV générés par l'appli)
+function fichiersAjoutes(){
 
     let documents = JSON.parse(localStorage.getItem("documents")) || [];
+    let liste = [];
 
-    // Seulement les vrais fichiers envoyés (data:...) de type CV, pas les CV générés par l'appli
-    let cvs = documents.filter(d =>
-        /cv|curriculum/i.test(d.type || "") &&
-        d.contenu && d.contenu.startsWith("data:")
-    );
+    documents.forEach((d, index) => {
+        if(d.contenu && d.contenu.startsWith("data:")){
+            liste.push({ doc: d, index: index });
+        }
+    });
 
-    return cvs.length ? cvs[cvs.length - 1] : null;
+    return liste;
 
 }
 
@@ -6085,17 +6087,46 @@ function marquerChampRempli(el){
 
 }
 
-async function remplirProfilDepuisCV(){
+async function remplirProfilDepuisCV(indexChoisi){
 
     let zone = document.getElementById("messageRemplissageCV");
     if(!zone) return;
 
-    let cv = trouverCVAjoute();
+    let fichiers = fichiersAjoutes();
+    let choisi = null;
 
-    if(!cv){
-        zone.innerHTML = "⚠️ Aucun CV trouvé. Ajoute d'abord ton CV (type « CV ») dans l'onglet Documents, puis reviens ici.";
-        return;
+    if(indexChoisi !== undefined){
+        choisi = fichiers.find(f => f.index === indexChoisi) || null;
     }
+
+    // 1) un document de type CV (le plus récent)
+    if(!choisi){
+        let cvs = fichiers.filter(f => /cv|curriculum/i.test(f.doc.type || ""));
+        if(cvs.length) choisi = cvs[cvs.length - 1];
+    }
+
+    // 2) sinon : on propose les fichiers ajoutés (hors photos d'identité)
+    if(!choisi){
+
+        let candidats = fichiers.filter(f => !/photo/i.test(f.doc.type || ""));
+
+        if(candidats.length === 0){
+            zone.innerHTML = "⚠️ Aucun fichier trouvé. Va dans l'onglet Documents, ajoute ton CV (PDF, Word ou photo), puis reviens ici.";
+            return;
+        }
+
+        if(candidats.length === 1){
+            choisi = candidats[0];
+        }else{
+            zone.innerHTML = "Quel fichier est ton CV ?" + candidats.map(f =>
+                `<button type="button" onclick="remplirProfilDepuisCV(${f.index})">📄 ${echapperHTMLTraduction(f.doc.nom)} (${echapperHTMLTraduction(f.doc.type || "")})</button>`
+            ).join("");
+            return;
+        }
+
+    }
+
+    let cv = choisi.doc;
 
     zone.innerHTML = "⏳ Lecture du CV « " + echapperHTMLTraduction(cv.nom) + " »...";
 
