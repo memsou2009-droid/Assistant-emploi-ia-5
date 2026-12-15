@@ -10,6 +10,7 @@
 //   POST /api/doc-text  -> extrait le texte d'un ancien fichier Word (.doc)
 //   POST /api/deep-search -> recherche web approfondie + extraction par IA
 //   POST /api/score   -> calcule le score de pertinence de chaque offre
+//   POST /api/extract-profil -> lit le texte d'un CV et renvoie le profil structuré
 //                        par rapport au profil (algorithme de recommandation,
 //                        volontairement gardé côté serveur plutôt que dans
 //                        le navigateur)
@@ -1881,9 +1882,14 @@ async function gererCredits(request, env, ctx) {
 
 // ============================================================
 // 📄 /api/extract-profil — remplit le profil à partir du texte d'un CV
+// (tous métiers : le CV peut être celui d'un comptable, d'un enseignant,
+// d'un électricien, d'un développeur, etc.)
 //
 // À COLLER dans index.js, juste AVANT la ligne « export default { ».
-// Puis ajouter la route (voir étape 2 dans le message).
+// Puis ajouter la route :
+//   if (url.pathname === "/api/extract-profil" && request.method === "POST") {
+//     return await gererExtraireProfil(request);
+//   }
 // ============================================================
 
 // Le gros modèle d'abord (plus fiable pour lire un CV), le petit en secours.
@@ -1892,9 +1898,23 @@ const MODELES_IA_PROFIL = ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta
 function nettoyerChampProfil(valeur, max) {
   if (valeur === null || valeur === undefined) return "";
   if (Array.isArray(valeur)) valeur = valeur.join(", ");
+  if (typeof valeur === "object") return "";
   let v = String(valeur).replace(/\s+/g, " ").trim();
   if (/^(null|none|n\/a|non précisé|non precise|inconnu|undefined)$/i.test(v)) return "";
   return v.slice(0, max);
+}
+
+// Ramène un niveau de langue aux 4 niveaux du formulaire quand c'est clair ;
+// sinon on garde le texte du CV (par exemple « B2 »).
+function normaliserNiveauLangue(brut) {
+  const v = nettoyerChampProfil(brut, 40);
+  if (!v) return "";
+  const b = v.toLowerCase();
+  if (/(maternelle|natif|native|mother)/.test(b)) return "Langue maternelle";
+  if (/(courant|fluent|bilingue|bien|excellent|avanc|c1|c2)/.test(b)) return "Courant";
+  if (/(interm|moyen|correct|good)/.test(b)) return "Intermédiaire";
+  if (/(notion|debutant|débutant|basique|scolaire|a1|a2|elementaire|élémentaire)/.test(b)) return "Notions";
+  return v;
 }
 
 async function gererExtraireProfil(request) {
@@ -1909,24 +1929,29 @@ async function gererExtraireProfil(request) {
   }
 
   const consigne =
-    "Tu lis le texte d'un CV. Réponds UNIQUEMENT par un objet JSON, sans autre texte. " +
-    "N'invente RIEN : si une information n'est pas écrite dans le CV, mets null.\n" +
-    'Format : {"nom":string|null,"email":string|null,"contact":string|null,"ville":string|null,"pays":string|null,' +
-    '"metier":string|null,"competence":string|null,"formation":string|null,"niveau":1-8|null,' +
-    '"experience":string|null,"langues":string|null,"loisirs":string|null}\n' +
+    "Tu lis le texte d'un CV (de n'importe quel métier). Réponds UNIQUEMENT par un objet JSON, sans autre texte. " +
+    "N'invente RIEN : si une information n'est pas écrite dans le CV, mets null (ou une liste vide).\n" +
+    "Format :\n" +
+    '{"nom":string|null,"email":string|null,"contact":string|null,"ville":string|null,"pays":string|null,' +
+    '"metier":string|null,"resume":string|null,"competence":string|null,"niveau":1-8|null,"loisirs":string|null,' +
+    '"experiences":[{"poste":string,"employeur":string|null,"ville":string|null,"debut":string|null,"fin":string|null,"taches":[string],"outils":string|null}],' +
+    '"formations":[{"diplome":string,"etablissement":string|null,"ville":string|null,"annee":string|null}],' +
+    '"langues":[{"langue":string,"niveau":string|null}]}\n' +
     "Règles :\n" +
-    "- nom : prénom et nom de la personne.\n" +
-    "- contact : numéro de téléphone tel qu'écrit dans le CV.\n" +
+    "- nom : prénom et nom de la personne. contact : numéro de téléphone tel qu'écrit dans le CV.\n" +
     "- ville / pays : lieu de résidence actuel.\n" +
     "- metier : le poste visé, tel qu'écrit en titre ou en objectif du CV ; sinon le poste le plus récent ou le plus représentatif.\n" +
-    "- competence : les compétences, séparées par des virgules.\n" +
-    "- formation : le diplôme le plus élevé (intitulé court, par exemple « Technicien spécialisé en développement informatique »).\n" +
+    "- resume : seulement s'il y a un paragraphe de présentation ou de profil dans le CV (recopie-le, raccourci si besoin) ; sinon null. N'en écris pas un toi-même.\n" +
+    "- competence : les compétences, outils et logiciels, séparés par des virgules.\n" +
     "- niveau : niveau d'études du diplôme le plus élevé : 1 aucun diplôme, 2 BEPC, 3 Baccalauréat, " +
     "4 Bac+2 (BTS, DUT, technicien supérieur ou spécialisé), 5 Licence (Bac+3), 6 Master ou Ingénieur (Bac+5), 7 Doctorat, " +
     "8 formation professionnelle ou technique sans équivalence. Mets null si tu hésites.\n" +
-    "- experience : une courte phrase avec les principaux postes et leurs durées, comme dans le CV " +
-    "(par exemple « Agent back office chez MTN Guinée (2 ans) »).\n" +
-    "- langues : les langues parlées, séparées par des virgules. loisirs : les centres d'intérêt, séparés par des virgules.";
+    "- experiences : une entrée par poste, du plus récent au plus ancien. debut et fin : l'année (ou mois et année) comme dans le CV ; " +
+    "fin = \"Présent\" si le CV dit « à nos jours », « en cours » ou équivalent. taches : les tâches ou missions écrites dans le CV " +
+    "(liste vide si le CV n'en donne pas). Ne rajoute aucune tâche.\n" +
+    "- formations : une entrée par diplôme ou formation, avec l'année si elle est écrite.\n" +
+    "- langues : les langues parlées ; niveau seulement s'il est écrit dans le CV.\n" +
+    "- loisirs : les centres d'intérêt, séparés par des virgules.";
 
   let extrait = null;
   let modeleUtilise = "";
@@ -1938,7 +1963,7 @@ async function gererExtraireProfil(request) {
           { role: "system", content: consigne },
           { role: "user", content: "Texte du CV :\n\n" + texte },
         ],
-        max_tokens: 800,
+        max_tokens: 2000,
         temperature: 0.1,
       });
       const json = extraireJsonIA(sortie);
@@ -1950,6 +1975,8 @@ async function gererExtraireProfil(request) {
     return jsonResponse({ erreur: "L'IA n'a pas réussi à lire ce CV. Réessaie dans un moment." }, 502);
   }
 
+  const liste = (v, max) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object").slice(0, max) : []);
+
   const profil = {
     nom: nettoyerChampProfil(extrait.nom, 80),
     email: nettoyerChampProfil(extrait.email, 120).toLowerCase(),
@@ -1957,12 +1984,29 @@ async function gererExtraireProfil(request) {
     ville: nettoyerChampProfil(extrait.ville, 60),
     pays: nettoyerChampProfil(extrait.pays, 60),
     metier: nettoyerChampProfil(extrait.metier, 100),
+    resume: nettoyerChampProfil(extrait.resume, 600),
     competence: nettoyerChampProfil(extrait.competence, 300),
-    formation: nettoyerChampProfil(extrait.formation, 200),
     niveau: 0,
-    experience: nettoyerChampProfil(extrait.experience, 400),
-    langues: nettoyerChampProfil(extrait.langues, 150),
     loisirs: nettoyerChampProfil(extrait.loisirs, 150),
+    experiences: liste(extrait.experiences, 10).map((e) => ({
+      poste: nettoyerChampProfil(e.poste, 120),
+      employeur: nettoyerChampProfil(e.employeur, 120),
+      ville: nettoyerChampProfil(e.ville, 60),
+      debut: nettoyerChampProfil(e.debut, 30),
+      fin: nettoyerChampProfil(e.fin, 30),
+      taches: (Array.isArray(e.taches) ? e.taches : []).map((t) => nettoyerChampProfil(t, 200)).filter(Boolean).slice(0, 8),
+      outils: nettoyerChampProfil(e.outils, 150),
+    })).filter((e) => e.poste || e.employeur),
+    formations: liste(extrait.formations, 8).map((f) => ({
+      diplome: nettoyerChampProfil(f.diplome, 150),
+      etablissement: nettoyerChampProfil(f.etablissement, 120),
+      ville: nettoyerChampProfil(f.ville, 60),
+      annee: nettoyerChampProfil(f.annee, 20),
+    })).filter((f) => f.diplome),
+    langues: liste(extrait.langues, 8).map((l) => ({
+      langue: nettoyerChampProfil(l.langue, 40),
+      niveau: normaliserNiveauLangue(l.niveau),
+    })).filter((l) => l.langue),
   };
 
   const n = Number(extrait.niveau);
@@ -1984,6 +2028,18 @@ async function gererExtraireProfil(request) {
       if (m[0].replace(/\D/g, "").length >= 9) { profil.contact = m[0].trim(); break; }
     }
   }
+
+  // Anti-invention aussi pour les années : une année d'expérience ou de formation
+  // doit apparaître dans le texte du CV.
+  const anneeValide = (a) => {
+    const m = String(a || "").match(/(?:19|20)\d{2}/g);
+    return !m || m.every((x) => texte.includes(x));
+  };
+  profil.experiences.forEach((e) => {
+    if (!anneeValide(e.debut)) e.debut = "";
+    if (!anneeValide(e.fin)) e.fin = "";
+  });
+  profil.formations.forEach((f) => { if (!anneeValide(f.annee)) f.annee = ""; });
 
   return jsonResponse({ ok: true, profil, modele: modeleUtilise });
 }
