@@ -1439,7 +1439,10 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     // couvrir les métiers absents du dictionnaire (ex: "boulanger",
     // "menuisier", "infographiste"...).
     if(profil.metier){
-        let [metierEnglish] = await traduireTextes([profil.metier], "en", true);
+        let [metierEnglish] = await Promise.race([
+            traduireTextes([profil.metier], "en", true),
+            new Promise(ok => setTimeout(() => ok([null]), 2500))
+        ]);
         TERMES_METIER_PROFIL = { metier: profil.metier, anglais: metierEnglish };
         if(metierEnglish){
             motsElargisMetier.push(...motsSignificatifs(metierEnglish));
