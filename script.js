@@ -996,9 +996,27 @@ async function rechercherOffresViaWorker(profil){
     let ligneDiagnostic = "";
     let echecWorker = false;
 
+    // ⚡ Copie locale des offres : le cache du Worker ne fonctionne pas sur
+    // workers.dev, donc on garde la dernière réponse dans le téléphone.
+    // - moins de 15 min : affichage immédiat, sans attendre le Worker
+    // - si le Worker échoue ou ne répond pas : on réutilise la copie (24 h max)
+    const CLE_COPIE_OFFRES = "copieOffresWorker";
+    let copieLocale = null;
+    try { copieLocale = JSON.parse(localStorage.getItem(CLE_COPIE_OFFRES)); } catch(e){}
+
+    if(copieLocale && copieLocale.jobs && copieLocale.jobs.length && (Date.now() - copieLocale.le) < 15 * 60 * 1000){
+        genererResultatsRecherche(
+            copieLocale.jobs,
+            (copieLocale.diag || "") + "<br>⚡ Résultats gardés dans le téléphone (il y a " +
+            Math.max(1, Math.round((Date.now() - copieLocale.le) / 60000)) + " min)",
+            profil
+        );
+        return;
+    }
+
     try {
 
-        let reponse = await fetch(URL_WORKER_API + "/api/jobs?t=" + Date.now(), { cache: "no-store" });
+        let reponse = await fetch(URL_WORKER_API + "/api/jobs?t=" + Date.now(), { cache: "no-store", signal: AbortSignal.timeout(20000) });
 
         if(!reponse.ok){
             throw new Error("HTTP " + reponse.status);
@@ -1015,6 +1033,11 @@ async function rechercherOffresViaWorker(profil){
             `${d.source} : ✅ ${d.compte} offre(s)` + (d.note ? ` ⚠️ ${d.note}` : "")
         ).join("<br>");
 
+        if(resultatsBruts.length > 0){
+            try {
+                localStorage.setItem(CLE_COPIE_OFFRES, JSON.stringify({ le: Date.now(), jobs: resultatsBruts, diag: ligneDiagnostic }));
+            } catch(e){ /* stockage plein : on ignore */ }
+        }
 
     } catch(erreur){
 
@@ -1029,6 +1052,17 @@ async function rechercherOffresViaWorker(profil){
     // déployé, réponse vide...), on ne reste PAS bloqué sur les offres
     // statiques : on relance immédiatement l'ancien circuit multi-sources
     // (Arbeitnow, RemoteOK, Jobicy, EmploiGuinée) en appel direct.
+    // Avant l'ancien circuit (lent), on essaie la copie locale de moins de 24 h
+    if((echecWorker || resultatsBruts.length === 0) && copieLocale && copieLocale.jobs && copieLocale.jobs.length && (Date.now() - copieLocale.le) < 24 * 3600 * 1000){
+        genererResultatsRecherche(
+            copieLocale.jobs,
+            ligneDiagnostic + "<br>⚡ Worker lent ou indisponible : copie gardée dans le téléphone (il y a " +
+            Math.max(1, Math.round((Date.now() - copieLocale.le) / 60000)) + " min)",
+            profil
+        );
+        return;
+    }
+
     if(echecWorker || resultatsBruts.length === 0){
 
         console.warn("[Worker] Aucune offre exploitable, repli sur rechercherOffresAPI_legacy()");
