@@ -1172,9 +1172,27 @@ function filtreNiveauActif(){
 }
 
 // Une offre est visible si son niveau est inconnu ou inférieur/égal au profil.
+function texteCompletDiplomeOffre(offre){
+  return [
+    offre && offre.metier, offre && offre.niveauDiplome,
+    offre && offre.diplome, offre && offre.education,
+    offre && offre.description, offre && offre.resume,
+    offre && offre.tags, offre && offre.exigences,
+    offre && offre.requirements
+  ].filter(Boolean).join(" ");
+}
+
+function niveauRequisOffre(offre){
+  const valeur = offre && offre.niveauDiplome;
+  const numerique = Number(valeur);
+  if (Number.isFinite(numerique) && numerique >= 1 && numerique <= 7) return numerique;
+  return detecterNiveauDiplome(texteCompletDiplomeOffre(offre), false);
+}
+
 function offreAccessible(offre, niveauProfil){
-  let niveauOffre = Number(offre.niveauDiplome) ||
-    detecterNiveauDiplome((offre.metier || "") + " " + (offre.tags || ""));
+  const niveauOffre = niveauRequisOffre(offre);
+  // Niveau non précisé : l'offre reste dans la rubrique « à vérifier ».
+  // Niveau détecté : interdiction stricte si supérieur au profil.
   return !niveauOffre || niveauOffre <= niveauProfil;
 }
 
@@ -1244,11 +1262,14 @@ function niveauExperienceOffre(offre){
   return Number(offre.niveauExperience) || detecterNiveauExperienceTitre(offre.metier);
 }
 
-// 🌍 Lieux ouverts au monde entier (aucune restriction de pays)
+// 🌍 Télétravail réellement ouvert depuis n'importe quel pays.
+// Le simple mot « remote » ne suffit pas : « Remote — United States »
+// reste réservé aux États-Unis. On exige une mention explicite mondiale.
 function lieuOuvertAuMonde(lieu){
   let l = nettoyerPourNiveau(lieu).trim();
-  if(!l) return true;
-  return /(anywhere|worldwide|world wide|global|remote|teletravail|monde|international|africa|afrique|emea|non precise)/.test(l);
+  if(!l) return false;
+  return /^(?:fully remote|remote worldwide|worldwide remote|remote anywhere|anywhere(?: in the world)?|worldwide|world wide|global remote|work from anywhere|teletravail mondial|a distance partout dans le monde|remote - worldwide|remote \(worldwide\))$/.test(l)
+    || /\b(worldwide|world wide|anywhere in the world|work from anywhere|global remote|remote worldwide|teletravail mondial)\b/.test(l);
 }
 
 function lieuCorrespondAuProfil(lieu, profil){
@@ -1262,10 +1283,14 @@ function lieuCorrespondAuProfil(lieu, profil){
 // Offre impossible à suivre depuis le pays du candidat : télétravail limité à
 // un autre pays, ou annonce qui exige de résider / travailler ailleurs.
 function offreAccessibleParPays(offre, profil){
-  if(lieuCorrespondAuProfil(offre.lieu, profil)) return true;
-  if(offre.restrictionLieu) return false;
-  if(offre.remote && !lieuOuvertAuMonde(offre.lieu)) return false;
-  return true;
+  const lieu = String(offre && offre.lieu || "").trim();
+  if(lieuCorrespondAuProfil(lieu, profil)) return true;
+  if(offre && offre.restrictionLieu) return false;
+
+  // Un poste localisé dans un autre pays n'est jamais proposé comme emploi
+  // accessible en Guinée. Le télétravail n'est admis que si l'annonce indique
+  // explicitement une ouverture mondiale, pas simplement « remote ».
+  return !!(offre && offre.remote && lieuOuvertAuMonde(lieu));
 }
 
 // Règle absolue : jamais d'offre qui demande plus d'expérience que le profil
@@ -1276,11 +1301,6 @@ function offreAccessibleProfil(offre, profil){
   let niveauOffre = niveauExperienceOffre(offre);
   if(niveauProfil > 0 && niveauOffre > niveauProfil) return false;
   return offreAccessibleParPays(offre, profil);
-}
-
-function niveauRequisOffre(offre){
-  return Number(offre.niveauDiplome) ||
-    detecterNiveauDiplome((offre.metier || "") + " " + (offre.tags || ""));
 }
 
 function niveauProfilCourant(){
@@ -1526,7 +1546,8 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     filtrees = filtrees.filter(offreEncoreValable);
     const avantFiltreFrais = filtrees.length;
     filtrees = filtrees.filter(o => !detecterFrais(
-        [o.metier, o.entreprise, o.lieu, o.tags, o.resume, o.description].filter(Boolean).join(" ")
+        [o.metier, o.entreprise, o.lieu, o.tags, o.resume, o.description,
+         o.exigences, o.requirements].filter(Boolean).join(" ")
     ));
     const nombreMasqueesFrais = avantFiltreFrais - filtrees.length;
 
@@ -6984,6 +7005,12 @@ async function riChercher(){
             if(teleSeul) jobsIA = jobsIA.filter(o => /remote|t[ée]l[ée]travail|[àa] distance/i.test(o.tags || ""));
             liste = jobsIA.concat(liste);
         }
+
+        // 2ter) Annonces qui demandent des frais (même règle que la recherche du profil)
+        liste = liste.filter(o => !detecterFrais(
+            [o.metier, o.entreprise, o.lieu, o.tags, o.resume, o.description,
+             o.exigences, o.requirements].filter(Boolean).join(" ")
+        ));
 
         // 3) Doublons
         let vues = new Set();
