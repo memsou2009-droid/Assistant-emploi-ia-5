@@ -340,7 +340,7 @@ async function recupererEmploiGuinee() {
 
 // fetch avec limite de temps (8 s) pour qu'une source lente ne bloque pas tout
 async function fetchAvecDelai(url, options = {}) {
-  return fetch(url, { ...options, signal: AbortSignal.timeout(8000) });
+  return fetch(url, { ...options, signal: AbortSignal.timeout(5000) });
 }
 
 const ENTETES_JSON = {
@@ -575,7 +575,7 @@ async function recupererMansaTalents() {
 async function fetchAvecReessai(url, options = {}) {
   let res = await fetchAvecDelai(url, options);
   if (res.status === 429) {
-    const attente = Math.min(3000, (Number(res.headers.get("Retry-After")) || 1.5) * 1000);
+    const attente = Math.min(1000, (Number(res.headers.get("Retry-After")) || 1.5) * 1000);
     await new Promise((ok) => setTimeout(ok, attente));
     res = await fetchAvecDelai(url, options);
   }
@@ -666,7 +666,13 @@ async function gererJobs(request, ctx) {
     sources.push({ nom: "Arbeitnow p.3", fn: () => recupererArbeitnow(3), recherche: true });
   }
 
-  const resultats = await Promise.allSettled(sources.map((src) => avecMemoireSource(src.nom, src.fn)));
+  const avecLimite = (p, ms) => Promise.race([
+    p,
+    new Promise((_, non) => setTimeout(() => non(new Error("le site n'a pas répondu à temps (plus de 6 s)")), ms))
+  ]);
+  const resultats = await Promise.allSettled(
+    sources.map((src) => avecLimite(avecMemoireSource(src.nom, src.fn), 6000))
+  );
 
   // La mémoire des sources ne doit pas grossir sans limite (un mot cherché = une entrée)
   while (MEMOIRE_SOURCES.size > 150) MEMOIRE_SOURCES.delete(MEMOIRE_SOURCES.keys().next().value);
