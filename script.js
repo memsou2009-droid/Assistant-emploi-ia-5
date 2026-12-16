@@ -6773,3 +6773,378 @@ function appliquerProfilExtraitDuCV(p, zone){
     "puis clique sur le bouton d'enregistrement en bas. Rien n'est enregistré avant.";
 
 }
+
+
+//////////////////////////////////////////////////////
+// 🔎 RECHERCHE INDÉPENDANTE (résultats gardés 24 h)
+//////////////////////////////////////////////////////
+// Bloc ajouté en haut de l'onglet Offres. Il ne dépend NI du profil NI des
+// offres déjà trouvées : on tape un métier (et si on veut un lieu, un niveau
+// d'études maximum, télétravail seulement), le Worker cherche, et les
+// résultats sont gardés à part (localStorage « rechercheIndependante »).
+// Ils disparaissent automatiquement 24 h après la recherche.
+const RI_CLE = "rechercheIndependante";
+const RI_DUREE_MS = 24 * 60 * 60 * 1000;
+const RI_LIEUX = {
+    "guinee": ["guinee","guinea","conakry","coyah","kindia","kankan","labe","nzerekore","boke","mamou","siguiri","dubreka","fria"],
+    "guinea": ["guinee","guinea","conakry","coyah","kindia","kankan","labe","nzerekore","boke","mamou","siguiri","dubreka","fria"],
+    "conakry": ["conakry"],
+    "afrique": ["afrique","africa","guinee","guinea","senegal","mali","cote d ivoire","ivory coast","burkina","benin","togo","niger","cameroun","cameroon","nigeria","ghana","maroc","morocco","tunisie","algerie"]
+};
+let riEnCours = false;
+let riToutes = false;
+
+function riLireStockage(){
+    try{
+        let d = JSON.parse(localStorage.getItem(RI_CLE));
+        if(d && d.le && Array.isArray(d.jobs) && (Date.now() - d.le) < RI_DUREE_MS){
+            return d;
+        }
+    }catch(e){}
+    try{ localStorage.removeItem(RI_CLE); }catch(e){}
+    return null;
+}
+
+function riCorrespondLieu(o, lieu){
+    let n = normaliserTexte(lieu);
+    if(!n) return true;
+    let t = normaliserTexte([o.lieu, o.pays, o.source].filter(Boolean).join(" "));
+    if(RI_LIEUX[n]) return RI_LIEUX[n].some(m => t.includes(m));
+    return n.split(" ").every(m => t.includes(m));
+}
+
+// Garde l'offre mais raccourcit les textes très longs (le stockage du téléphone est limité)
+function riAlleger(o){
+    let c = {};
+    Object.keys(o).forEach(k => {
+        let v = o[k];
+        c[k] = (typeof v === "string" && v.length > 600) ? v.slice(0, 600) : v;
+    });
+    delete c.id;
+    return c;
+}
+
+function riNiveauOk(o, niveauMax){
+    let n = 0;
+    try{ n = niveauRequisOffre(o) || 0; }catch(e){}
+    return n === 0 || n <= niveauMax;
+}
+
+// Recherche approfondie IA (Worker /api/deep-search) pour le métier tapé, sans le profil.
+// Lieu Guinée -> zone « guinee » ; pas de lieu -> « tous » ; autre lieu -> « monde » avec ce pays.
+async function riRechercheIA(metier, lieu){
+    let n = normaliserTexte(lieu);
+    let zone = !n ? "tous" : (RI_LIEUX[n] && RI_LIEUX[n].includes("conakry") ? "guinee" : "monde");
+    let reponse = await fetch(URL_WORKER_API + "/api/deep-search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            zone: zone,
+            metier: metier,
+            pays: (zone === "monde") ? lieu : "",
+            ville: (zone === "guinee" && n !== "guinee" && n !== "guinea") ? lieu : ""
+        }),
+        signal: AbortSignal.timeout(120000)
+    });
+    if(!reponse.ok) throw new Error("HTTP " + reponse.status);
+    let data = await reponse.json();
+    return data.jobs || [];
+}
+
+function riInstaller(){
+
+    let section = document.getElementById("resultats");
+    if(!section || document.getElementById("rechercheIndependante")) return;
+
+    let bloc = document.createElement("div");
+    bloc.id = "rechercheIndependante";
+    bloc.style.cssText = "background:#fff;border:2px solid #1565c0;border-radius:12px;padding:14px;margin:12px 0;";
+
+    let champ = "width:100%;box-sizing:border-box;padding:10px;margin:6px 0;font-size:1em;";
+
+    bloc.innerHTML = `
+    <h3 style="margin-top:0;">🔎 Recherche indépendante</h3>
+    <p><small>Cherche un métier sur toutes les sources, sans tenir compte de votre profil ni des offres déjà trouvées. Les résultats sont gardés 24 h puis disparaissent.</small></p>
+    <input id="riMetier" list="riMetiers" type="text" placeholder="Métier recherché (ex : comptable, data entry…)" style="${champ}" onkeydown="if(event.key==='Enter'){riChercher();}">
+    <datalist id="riMetiers">${(typeof METIERS_POPULAIRES !== "undefined" ? METIERS_POPULAIRES : []).map(m => `<option value="${texteSecurise(m)}">`).join("")}</datalist>
+    <input id="riLieu" type="text" placeholder="Lieu ou pays (facultatif, ex : Guinée, Conakry)" style="${champ}" onkeydown="if(event.key==='Enter'){riChercher();}">
+    <select id="riNiveau" style="${champ}">
+        <option value="0">🎓 Tous les niveaux d'études</option>
+        <option value="2">Sans diplôme ou BEPC maximum</option>
+        <option value="3">Bac maximum</option>
+        <option value="4">Bac+2 maximum</option>
+        <option value="5">Licence (Bac+3) maximum</option>
+    </select>
+    <label style="display:block;margin:6px 0;"><input id="riTele" type="checkbox"> 🌍 Télétravail seulement</label>
+    <label style="display:block;margin:6px 0;"><input id="riDeep" type="checkbox"> 🤖 Ajouter la recherche approfondie IA <small>(30 à 60 s, utilise des crédits de recherche)</small></label>
+    <button id="riBouton" type="button" onclick="riChercher()">🔎 Lancer la recherche</button>
+    <div id="riStatut" style="margin-top:8px;"></div>
+    <div id="riResultats"></div>
+    `;
+
+    section.insertBefore(bloc, section.firstChild);
+    riAfficher();
+
+}
+
+async function riChercher(){
+
+    if(riEnCours) return;
+
+    let metier = (document.getElementById("riMetier").value || "").trim();
+    let lieu = (document.getElementById("riLieu").value || "").trim();
+    let niveauMax = Number(document.getElementById("riNiveau").value) || 0;
+    let teleSeul = document.getElementById("riTele").checked;
+    let deep = document.getElementById("riDeep").checked;
+    let statut = document.getElementById("riStatut");
+    let bouton = document.getElementById("riBouton");
+
+    if(normaliserTexte(metier).length < 3){
+        statut.innerHTML = "⚠️ Tapez d'abord le métier recherché (3 lettres minimum).";
+        return;
+    }
+
+    if(!URL_WORKER_API){
+        statut.innerHTML = "⚠️ Le Worker n'est pas configuré : recherche impossible.";
+        return;
+    }
+
+    let groupes = analyserRequete(metier);
+    if(groupes.length === 0){
+        statut.innerHTML = "⚠️ Je n'ai pas compris ce métier. Essayez un autre mot.";
+        return;
+    }
+
+    riEnCours = true;
+    bouton.disabled = true;
+    statut.innerHTML = deep
+        ? "🔎 Recherche en cours, avec l'IA : 30 à 60 secondes, ne quittez pas la page…"
+        : "🔎 Recherche en cours sur toutes les sources (jusqu'à 25 secondes)…";
+
+    try{
+
+        let variantes = [...new Set(groupes.flat())].slice(0, 12).join(",");
+        let promesseSources = fetch(
+            URL_WORKER_API + "/api/jobs?q=" + encodeURIComponent(metier) +
+            "&variantes=" + encodeURIComponent(variantes),
+            { signal: AbortSignal.timeout(25000) }
+        ).then(async (reponse) => {
+            if(!reponse.ok) throw new Error("HTTP " + reponse.status);
+            let data = await reponse.json();
+            return data.jobs || [];
+        });
+        let promesseIA = deep ? riRechercheIA(metier, lieu) : Promise.resolve([]);
+
+        let [rSources, rIA] = await Promise.allSettled([promesseSources, promesseIA]);
+        let jobsIA = (rIA.status === "fulfilled") ? rIA.value : [];
+        if(rSources.status !== "fulfilled" && jobsIA.length === 0){
+            throw rSources.reason;
+        }
+        let jobs = (rSources.status === "fulfilled") ? rSources.value : [];
+        let noteIA = "";
+        if(deep){
+            noteIA = (rIA.status === "fulfilled")
+                ? "🤖 Recherche IA : " + jobsIA.length + " annonce(s) trouvée(s) avant filtres."
+                : "⚠️ La recherche IA a échoué (" + ((rIA.reason && rIA.reason.message) || rIA.reason) + ").";
+        }
+
+        // 1) Classement par métier (tous les mots, sinon au moins un)
+        let notees = jobs.map(o => {
+            let t = textesOffre(o);
+            let points = groupes.map(g => pointsGroupe(t, g));
+            return {
+                offre: o,
+                trouves: points.filter(p => p > 0).length,
+                score: points.reduce((a, b) => a + b, 0)
+            };
+        });
+        let retenues = notees.filter(x => x.trouves === groupes.length && x.score > 0)
+                             .sort((a, b) => b.score - a.score);
+        let partiel = false;
+        if(retenues.length === 0 && groupes.length >= 2){
+            retenues = notees.filter(x => x.trouves > 0)
+                             .sort((a, b) => (b.trouves - a.trouves) || (b.score - a.score));
+            partiel = true;
+        }
+        let liste = retenues.map(x => x.offre);
+
+        // 2) Filtres saisis
+        let aujourdhui = new Date().toISOString().slice(0, 10);
+        liste = liste.filter(o => !o.dateLimite || o.dateLimite >= aujourdhui);
+        if(lieu) liste = liste.filter(o => riCorrespondLieu(o, lieu));
+        if(teleSeul) liste = liste.filter(o => o.remote);
+        if(niveauMax){
+            liste = liste.filter(o => riNiveauOk(o, niveauMax));
+        }
+
+        // 2bis) Offres de la recherche IA : mêmes filtres (date, niveau, télétravail), placées en tête
+        if(jobsIA.length){
+            jobsIA = jobsIA.filter(o => !o.dateLimite || o.dateLimite >= aujourdhui);
+            if(niveauMax) jobsIA = jobsIA.filter(o => riNiveauOk(o, niveauMax));
+            if(teleSeul) jobsIA = jobsIA.filter(o => /remote|t[ée]l[ée]travail|[àa] distance/i.test(o.tags || ""));
+            liste = jobsIA.concat(liste);
+        }
+
+        // 3) Doublons
+        let vues = new Set();
+        liste = liste.filter(o => {
+            let c = cleOffreRecherche(o);
+            if(vues.has(c)) return false;
+            vues.add(c);
+            return true;
+        });
+
+        let gardees = liste.slice(0, 150).map(riAlleger);
+
+        try{
+            localStorage.setItem(RI_CLE, JSON.stringify({
+                le: Date.now(), metier: metier, lieu: lieu, niveauMax: niveauMax,
+                teleSeul: teleSeul, partiel: partiel, deep: deep, noteIA: noteIA, jobs: gardees
+            }));
+        }catch(e){
+            console.warn("Stockage de la recherche indépendante impossible :", e);
+            statut.innerHTML = "⚠️ Le téléphone n'a pas assez de place pour garder les résultats.";
+            riEnCours = false;
+            bouton.disabled = false;
+            return;
+        }
+
+        riToutes = false;
+        statut.innerHTML = "";
+        riAfficher();
+        if(deep){ try{ chargerCompteurCredits(true); }catch(e){} }
+
+    }catch(e){
+
+        console.error("Erreur recherche indépendante :", e);
+        statut.innerHTML = "❌ La recherche a échoué (" + texteSecurise(e.message || e) + "). Réessayez dans un moment.";
+
+    }
+
+    riEnCours = false;
+    bouton.disabled = false;
+
+}
+
+function riAfficher(){
+
+    let zone = document.getElementById("riResultats");
+    if(!zone) return;
+
+    let d = riLireStockage();
+
+    if(!d){
+        zone.innerHTML = "";
+        return;
+    }
+
+    let reste = RI_DUREE_MS - (Date.now() - d.le);
+    let h = Math.floor(reste / 3600000);
+    let m = Math.max(1, Math.floor((reste % 3600000) / 60000));
+
+    let criteres = ["« " + texteSecurise(d.metier) + " »"];
+    if(d.lieu) criteres.push("📍 " + texteSecurise(d.lieu));
+    if(d.teleSeul) criteres.push("🌍 télétravail");
+    if(d.niveauMax) criteres.push("🎓 niveau ≤ " + (NIVEAUX_ETUDES[d.niveauMax] || d.niveauMax));
+
+    let entete = `<p><b>${d.jobs.length} offre(s)</b> pour ${criteres.join(" · ")}<br>` +
+        `<small>⏳ Disparaît dans ${h} h ${m} min</small></p>` +
+        (d.noteIA ? `<p><small>${texteSecurise(d.noteIA)}</small></p>` : "") +
+        (d.partiel ? `<p><small>⚠️ Aucune offre ne contient tous vos mots : voici celles qui en contiennent au moins un.</small></p>` : "") +
+        `<button type="button" style="background:#fff;color:#c62828;border:1px solid #c62828;margin-bottom:8px;" onclick="riEffacer()">🗑 Effacer ces résultats</button>`;
+
+    if(d.jobs.length === 0){
+        zone.innerHTML = entete + "<p>😔 Aucune offre ne correspond. Essayez un seul mot, ou retirez un filtre (lieu, niveau, télétravail).</p>";
+        return;
+    }
+
+    let n = riToutes ? d.jobs.length : Math.min(10, d.jobs.length);
+    let cartes = d.jobs.slice(0, n).map((o, i) => riCarte(o, i)).join("");
+    let plus = (!riToutes && d.jobs.length > n)
+        ? `<button type="button" onclick="riToutes=true;riAfficher();">▼ Voir ${d.jobs.length - n} offre(s) de plus</button>` : "";
+
+    zone.innerHTML = entete + cartes + plus;
+
+}
+
+function riCarte(o, i){
+
+    let e = texteSecurise;
+    let niveau = 0;
+    try{ niveau = niveauRequisOffre(o) || 0; }catch(x){}
+
+    return `
+    <div class="offre">
+    <h3>${e(o.metier)}</h3>
+    <p>🏢 ${e(o.entreprise)}</p>
+    <p>📍 ${e(o.lieu)}</p>
+    ${o.remote ? `<p><span class="badge-remote">🌍 Télétravail</span></p>` : ""}
+    ${o.source ? `<p>🌐 Source : ${e(o.source)}</p>` : ""}
+    ${o.deep ? `<p><small>🤖 Trouvée par la recherche IA : vérifiez l'annonce d'origine avant de postuler.</small></p>` : ""}
+    <p>🎓 ${niveau ? "Niveau demandé : " + e(NIVEAUX_ETUDES[niveau] || niveau) : "Niveau d'études : non précisé"}</p>
+    ${o.contrat ? `<p>📄 Contrat : ${e(o.contrat)}</p>` : ""}
+    ${o.salaire ? `<p>💰 Salaire : ${e(o.salaire)}</p>` : ""}
+    ${o.dateLimite ? `<p><small>⏳ Date limite : ${e(o.dateLimite)}</small></p>` : ""}
+    ${o.resume ? `<p><small>${e(o.resume)}</small></p>` : ""}
+    <button type="button" style="background:#fff;color:#1565c0;border:2px solid #1565c0;margin-bottom:8px;" onclick="riLireOffre(${i})">👁 Lire l'offre</button>
+    <button type="button" onclick="riPreparer(${i})">🚀 Préparer cette candidature</button>
+    </div>`;
+
+}
+
+function riOffre(i){
+    let d = riLireStockage();
+    if(!d || !d.jobs[i]){
+        alert("Ces résultats ont expiré (24 h). Relancez la recherche.");
+        riAfficher();
+        return null;
+    }
+    return d.jobs[i];
+}
+
+function riLireOffre(i){
+    let o = riOffre(i);
+    if(!o) return;
+    let lien = (o.contact || o.lien || "").trim();
+    if(o.mode !== "email" && /^https?:\/\//i.test(lien)){
+        try{ marquerOffreLue(o); }catch(e){}
+        if(!window.open(lien, "_blank")){ window.location.href = lien; }
+    } else {
+        afficherPanneauOffre(o);
+    }
+}
+
+// Copie l'offre choisie dans la liste principale seulement à ce moment-là
+// (pour pouvoir préparer CV et lettre) ; le reste des résultats reste à part.
+function riPreparer(i){
+    let o = riOffre(i);
+    if(!o) return;
+    let copie = JSON.parse(JSON.stringify(o));
+    let cle = cleOffreRecherche(copie);
+    let existante = offres.find(x => cleOffreRecherche(x) === cle);
+    if(!existante){
+        ajouterOffresRecherche([copie]);
+        existante = offres.find(x => cleOffreRecherche(x) === cle);
+    }
+    if(existante){
+        choisirOffre(existante.id);
+    } else {
+        alert("Impossible de préparer cette offre.");
+    }
+}
+
+function riEffacer(){
+    if(!confirm("Effacer les résultats de la recherche indépendante ?")) return;
+    try{ localStorage.removeItem(RI_CLE); }catch(e){}
+    riToutes = false;
+    riAfficher();
+}
+
+if(document.readyState === "loading"){
+    document.addEventListener("DOMContentLoaded", riInstaller);
+} else {
+    riInstaller();
+}
+// Les résultats disparaissent d'eux-mêmes après 24 h, même si l'appli reste ouverte
+setInterval(() => { if(!riLireStockage()) riAfficher(); }, 60000);
+document.addEventListener("visibilitychange", () => { if(!document.hidden) riAfficher(); });
