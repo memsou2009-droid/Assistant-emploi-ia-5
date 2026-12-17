@@ -995,6 +995,7 @@ async function rechercherOffresViaWorker(profil){
     let resultatsBruts = [];
     let ligneDiagnostic = "";
     let echecWorker = false;
+    let causeWorker = "";
 
     // ⚡ Copie locale des offres : le cache du Worker ne fonctionne pas sur
     // workers.dev, donc on garde la dernière réponse dans le téléphone.
@@ -1005,6 +1006,7 @@ async function rechercherOffresViaWorker(profil){
     try { copieLocale = JSON.parse(localStorage.getItem(CLE_COPIE_OFFRES)); } catch(e){}
 
     if(copieLocale && copieLocale.jobs && copieLocale.jobs.length && (Date.now() - copieLocale.le) < 15 * 60 * 1000){
+        assistantDit("⚡ Je vous montre les offres de votre dernière recherche (il y a " + Math.max(1, Math.round((Date.now() - copieLocale.le) / 60000)) + " min) pour aller plus vite. Une nouvelle recherche en ligne ne se refait qu'après 15 minutes.", { sansAlerte: true });
         genererResultatsRecherche(
             copieLocale.jobs,
             (copieLocale.diag || "") + "<br>⚡ Résultats gardés dans le téléphone (il y a " +
@@ -1024,6 +1026,7 @@ async function rechercherOffresViaWorker(profil){
 
         let data = await reponse.json();
         resultatsBruts = data.jobs || [];
+        dernierDiagnosticSources = data.diagnostic || [];
 
         console.log("[Worker] Offres reçues brutes :", resultatsBruts.length, data);
 
@@ -1043,6 +1046,8 @@ async function rechercherOffresViaWorker(profil){
 
         console.error("Erreur Worker /api/jobs :", erreur);
         echecWorker = true;
+        causeWorker = expliquerErreurReseau(erreur);
+        journaliser("recherche d'offres", false, "Serveur : " + causeWorker);
 
         ligneDiagnostic = `Worker unifié : ❌ échec (${erreur.message}) — repli sur le circuit direct`;
 
@@ -1054,6 +1059,7 @@ async function rechercherOffresViaWorker(profil){
     // (Arbeitnow, RemoteOK, Jobicy, EmploiGuinée) en appel direct.
     // Avant l'ancien circuit (lent), on essaie la copie locale de moins de 24 h
     if((echecWorker || resultatsBruts.length === 0) && copieLocale && copieLocale.jobs && copieLocale.jobs.length && (Date.now() - copieLocale.le) < 24 * 3600 * 1000){
+        assistantDit("⚠️ " + (echecWorker ? "Le serveur n'a pas répondu : " + causeWorker : "Le serveur n'a trouvé aucune offre pour le moment") + ". Je vous montre donc les offres de votre dernière recherche (il y a " + Math.max(1, Math.round((Date.now() - copieLocale.le) / 60000)) + " min). Relancez la recherche un peu plus tard.");
         genererResultatsRecherche(
             copieLocale.jobs,
             ligneDiagnostic + "<br>⚡ Worker lent ou indisponible : copie gardée dans le téléphone (il y a " +
@@ -1066,6 +1072,10 @@ async function rechercherOffresViaWorker(profil){
     if(echecWorker || resultatsBruts.length === 0){
 
         console.warn("[Worker] Aucune offre exploitable, repli sur rechercherOffresAPI_legacy()");
+        assistantDit("⚠️ " + (echecWorker
+            ? "Mon serveur n'a pas répondu : " + causeWorker + "."
+            : "Mon serveur a répondu mais sans aucune offre" + (convSourcesEnEchec() ? " : " + convSourcesEnEchec() : "") + ".") +
+            " J'essaie maintenant l'ancien circuit, plus lent : patientez un peu.");
 
         document.getElementById("messageAssistant").innerHTML =
         "⚠️ Le Worker n'a renvoyé aucune offre. Nouvelle tentative via le circuit direct...";
@@ -1536,6 +1546,7 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     // 3️⃣ Si vraiment rien ne correspond (aucune offre internationale dans
     // ce domaine précis en ce moment), on le dit clairement plutôt que
     // d'afficher des offres sans rapport comme si elles étaient pertinentes.
+    let nbApresMetier = filtrees.length;
     let aucuneCorrespondance = filtrees.length === 0;
     if(aucuneCorrespondance){
         console.log("[Pipeline] Étape 2c — aucune offre internationale ne correspond au métier/formation en ce moment");
@@ -1660,6 +1671,14 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
     if(nouvellesOffres > 0){
         incrementerBadge("resultats", nouvellesOffres);
     }
+
+    try{
+        expliquerResultatRecherche({
+            metier: profil.metier, brut: resultatsBruts.length, apresMetier: nbApresMetier,
+            aucune: aucuneCorrespondance, frais: nombreMasqueesFrais, niveau: nombreMasquees,
+            experience: nombreMasqueesExperience, nouvelles: nouvellesOffres, doublons: ignoreesDoublon
+        });
+    }catch(e){ console.warn("Explication impossible :", e); }
 
     analyserOffres();
 
@@ -2737,6 +2756,7 @@ async function lancerRechercheApprofondie(zone){
 
         if(jobs.length === 0){
             if(statut) statut.innerHTML = "😕 Aucune annonce pertinente trouvée cette fois.<br><small>" + diag + "</small>";
+            expliquerRechercheIAVide(data);
         } else {
             if(statut) statut.innerHTML = `✅ ${jobs.length} annonce(s) trouvée(s) par l'IA (${data.moteur}). Vérifiez toujours l'annonce d'origine avant de postuler.`;
             await genererResultatsRecherche(jobs, "Recherche IA : ✅ " + jobs.length + " offre(s)<br>" + diag, profil);
@@ -2744,6 +2764,8 @@ async function lancerRechercheApprofondie(zone){
     }catch(e){
         console.error("Recherche approfondie :", e);
         if(statut) statut.innerHTML = "❌ La recherche approfondie a échoué (" + e.message + "). Réessayez dans un moment.";
+        journaliser("recherche IA", false, "Échec : " + expliquerErreurReseau(e));
+        assistantDit("❌ La recherche approfondie IA a échoué : " + expliquerErreurReseau(e) + ". Réessayez dans un moment.");
     }finally{
         if(bouton) bouton.disabled = false;
         chargerCompteurCredits(true);
@@ -3823,6 +3845,10 @@ async function traduireTextes(liste, langue, silencieux){
     }catch(erreur){
 
         console.error("Erreur de traduction :", erreur);
+        journaliser("traduction", false, "Échec : " + String(erreur && erreur.message || erreur).slice(0, 150));
+        if(!silencieux){
+            assistantDit("🌐 La traduction n'a pas pu se faire : les services de traduction gratuits sont souvent saturés. Le document reste en français ; réessayez dans quelques minutes.");
+        }
         if(!silencieux){
             alert("⚠️ La traduction n'a pas pu être effectuée.\n\nDétail technique : " + erreur.message + "\n\nLe document reste affiché en français.");
         }
@@ -6988,15 +7014,20 @@ async function riChercher(){
             partiel = true;
         }
         let liste = retenues.map(x => x.offre);
+        let etapes = { brut: jobs.length, metier: liste.length };
 
         // 2) Filtres saisis
         let aujourdhui = new Date().toISOString().slice(0, 10);
         liste = liste.filter(o => !o.dateLimite || o.dateLimite >= aujourdhui);
+        etapes.date = liste.length;
         if(lieu) liste = liste.filter(o => riCorrespondLieu(o, lieu));
+        etapes.lieu = liste.length;
         if(teleSeul) liste = liste.filter(o => o.remote);
+        etapes.tele = liste.length;
         if(niveauMax){
             liste = liste.filter(o => riNiveauOk(o, niveauMax));
         }
+        etapes.niveau = liste.length;
 
         // 2bis) Offres de la recherche IA : mêmes filtres (date, niveau, télétravail), placées en tête
         if(jobsIA.length){
@@ -7011,6 +7042,8 @@ async function riChercher(){
             [o.metier, o.entreprise, o.lieu, o.tags, o.resume, o.description,
              o.exigences, o.requirements].filter(Boolean).join(" ")
         ));
+
+        etapes.frais = liste.length;
 
         // 3) Doublons
         let vues = new Set();
@@ -7040,10 +7073,18 @@ async function riChercher(){
         statut.innerHTML = "";
         riAfficher();
         if(deep){ try{ chargerCompteurCredits(true); }catch(e){} }
+        try{
+            riExpliquer(etapes, {
+                metier: metier, lieu: lieu, final: gardees.length, partiel: partiel,
+                noteIA: noteIA, echecSources: rSources.status !== "fulfilled"
+            });
+        }catch(x){ console.warn("Explication impossible :", x); }
 
     }catch(e){
 
         console.error("Erreur recherche indépendante :", e);
+        journaliser("recherche indépendante", false, "Échec : " + expliquerErreurReseau(e));
+        assistantDit("❌ La recherche indépendante a échoué : " + expliquerErreurReseau(e) + ". Réessayez dans un moment.");
         statut.innerHTML = "❌ La recherche a échoué (" + texteSecurise(e.message || e) + "). Réessayez dans un moment.";
 
     }
@@ -7175,3 +7216,340 @@ if(document.readyState === "loading"){
 // Les résultats disparaissent d'eux-mêmes après 24 h, même si l'appli reste ouverte
 setInterval(() => { if(!riLireStockage()) riAfficher(); }, 60000);
 document.addEventListener("visibilitychange", () => { if(!document.hidden) riAfficher(); });
+
+
+//////////////////////////////////////////////////////
+// 💬 CONVERSATION DE L'ASSISTANT
+//////////////////////////////////////////////////////
+// L'assistant explique en français, comme dans une conversation, ce qui
+// s'est passé après chaque action (surtout quand il n'y a rien à voir à
+// l'écran), et l'utilisateur peut lui poser des questions. Les réponses
+// libres viennent du Worker (/api/assistant-chat) à partir du journal des
+// dernières actions ; si le Worker ne répond pas, une réponse locale
+// construite avec le même journal est donnée.
+const JOURNAL_CLE = "journalAssistant";
+const CONV_CLE = "conversationAssistant";
+const CONV_MAX_MESSAGES = 30;
+const JOURNAL_MAX = 40;
+let convDernierTexte = "";
+let convDernierTemps = 0;
+let convEnCours = false;
+let dernierDiagnosticSources = [];
+
+function convLire(cle){
+    try{ let v = JSON.parse(localStorage.getItem(cle)); return Array.isArray(v) ? v : []; }
+    catch(e){ return []; }
+}
+function convEcrire(cle, liste, max){
+    try{ localStorage.setItem(cle, JSON.stringify(liste.slice(-max))); }catch(e){}
+}
+
+// Garde une trace courte de chaque action (sert aux explications et aux réponses)
+function journaliser(action, ok, resume){
+    let j = convLire(JOURNAL_CLE);
+    j.push({ t: Date.now(), action: String(action).slice(0, 60), ok: !!ok, resume: String(resume || "").slice(0, 300) });
+    convEcrire(JOURNAL_CLE, j, JOURNAL_MAX);
+}
+
+// L'assistant « dit » quelque chose dans la conversation
+function assistantDit(texte, opts){
+    opts = opts || {};
+    texte = String(texte || "").trim();
+    if(!texte) return;
+    // évite de répéter exactement le même message en rafale
+    if(texte === convDernierTexte && (Date.now() - convDernierTemps) < 30000) return;
+    convDernierTexte = texte;
+    convDernierTemps = Date.now();
+
+    let conv = convLire(CONV_CLE);
+    conv.push({ role: "assistant", texte: texte, t: Date.now() });
+    convEcrire(CONV_CLE, conv, CONV_MAX_MESSAGES);
+    convAfficher();
+    if(!opts.sansAlerte) convAlerte(texte);
+}
+
+// Petite bulle en bas d'écran quand l'assistant parle et que l'onglet Assistant n'est pas ouvert
+function convAlerte(texte){
+    let section = document.getElementById("assistant");
+    if(section && section.style.display !== "none") return;
+    let ancienne = document.getElementById("convToast");
+    if(ancienne) ancienne.remove();
+    let t = document.createElement("div");
+    t.id = "convToast";
+    t.style.cssText = "position:fixed;left:12px;right:12px;bottom:92px;z-index:9999;background:#1565c0;color:#fff;padding:12px 14px;border-radius:12px;box-shadow:0 2px 10px rgba(0,0,0,.3);font-size:0.95em;";
+    let court = texte.length > 110 ? texte.slice(0, 107) + "…" : texte;
+    t.innerHTML = "💬 " + texteSecurise(court) + "<br><small>Touchez pour lire la suite</small>";
+    t.onclick = () => { t.remove(); afficherOnglet("assistant"); setTimeout(convDefiler, 100); };
+    document.body.appendChild(t);
+    setTimeout(() => { if(t.parentNode) t.remove(); }, 9000);
+}
+
+function convDefiler(){
+    let z = document.getElementById("convMessages");
+    if(z) z.scrollTop = z.scrollHeight;
+}
+
+function convBulle(m){
+    let moi = m.role === "user";
+    let style = moi
+        ? "background:#e8f5e9;margin-left:18%;text-align:right;"
+        : "background:#e3f2fd;margin-right:18%;";
+    let html = texteSecurise(m.texte).replace(/\n/g, "<br>");
+    return `<div style="${style}padding:9px 12px;border-radius:12px;margin:6px 0;line-height:1.35;">${moi ? "" : "🤖 "}${html}</div>`;
+}
+
+function convAfficher(){
+    let z = document.getElementById("convMessages");
+    if(!z) return;
+    let conv = convLire(CONV_CLE);
+    z.innerHTML = conv.map(convBulle).join("") + (convEnCours ? `<div style="background:#e3f2fd;margin-right:18%;padding:9px 12px;border-radius:12px;margin:6px 0;">🤖 …</div>` : "");
+    convDefiler();
+}
+
+function convInstaller(){
+    let section = document.getElementById("assistant");
+    if(!section || document.getElementById("convPanneau")) return;
+
+    let panneau = document.createElement("div");
+    panneau.id = "convPanneau";
+    panneau.style.cssText = "background:#fff;border:2px solid #1565c0;border-radius:12px;padding:12px;margin:14px 0;";
+    let puce = "background:#fff;color:#1565c0;border:1px solid #1565c0;border-radius:16px;padding:6px 10px;margin:3px 3px 3px 0;font-size:0.9em;width:auto;";
+    panneau.innerHTML = `
+    <h3 style="margin:0 0 6px 0;">💬 Parlez à l'assistant</h3>
+    <div id="convMessages" style="max-height:45vh;overflow-y:auto;"></div>
+    <div style="margin:6px 0;">
+        <button type="button" style="${puce}" onclick="convQuestionRapide('Que s\\'est-il passé ?')">Que s'est-il passé ?</button>
+        <button type="button" style="${puce}" onclick="convQuestionRapide('Pourquoi je n\\'ai aucune offre ?')">Pourquoi aucune offre ?</button>
+        <button type="button" style="${puce}" onclick="convQuestionRapide('Comment élargir ma recherche ?')">Élargir ma recherche</button>
+    </div>
+    <input id="convSaisie" type="text" maxlength="400" placeholder="Posez votre question…" style="width:100%;box-sizing:border-box;padding:10px;font-size:1em;" onkeydown="if(event.key==='Enter'){convEnvoyer();}">
+    <button id="convEnvoyer" type="button" onclick="convEnvoyer()" style="margin-top:6px;">Envoyer</button>
+    `;
+    section.appendChild(panneau);
+
+    if(convLire(CONV_CLE).length === 0){
+        let conv = [{ role: "assistant", t: Date.now(), texte:
+            "Bonjour ! Ici je vous explique ce que je fais et pourquoi, surtout quand quelque chose ne marche pas ou qu'il n'y a rien à voir à l'écran. Vous pouvez aussi me poser une question." }];
+        convEcrire(CONV_CLE, conv, CONV_MAX_MESSAGES);
+    }
+    convAfficher();
+}
+
+function convQuestionRapide(q){
+    let c = document.getElementById("convSaisie");
+    if(c) c.value = q;
+    convEnvoyer();
+}
+
+// Cause lisible d'une erreur réseau
+function expliquerErreurReseau(e){
+    let msg = String((e && e.message) || e || "");
+    let nom = e && e.name;
+    let http = msg.match(/HTTP (\d{3})/);
+    if(http){
+        let c = Number(http[1]);
+        if(c === 429) return "le serveur reçoit trop de demandes en ce moment (HTTP 429), il faut attendre quelques minutes";
+        if(c === 403 || c === 401) return "le serveur a refusé la demande (HTTP " + c + ")";
+        if(c === 404) return "l'adresse du serveur est introuvable (HTTP 404) : le service a peut-être changé";
+        if(c >= 500) return "le serveur a un problème de son côté (HTTP " + c + ")";
+        return "le serveur a refusé la demande (HTTP " + c + ")";
+    }
+    if(nom === "TimeoutError" || nom === "AbortError" || /timeout|timed out|abort/i.test(msg)){
+        return "le serveur a mis trop de temps à répondre";
+    }
+    if(/failed to fetch|networkerror|load failed|network request failed/i.test(msg)){
+        return "pas de connexion internet (ou le serveur est injoignable)";
+    }
+    return msg ? msg.slice(0, 120) : "cause inconnue";
+}
+
+function convSourcesEnEchec(){
+    let ech = (dernierDiagnosticSources || []).filter(d => d && d.erreur);
+    if(!ech.length) return "";
+    return ech.slice(0, 4).map(d => d.source + " (" + String(d.erreur).slice(0, 70) + ")").join(" ; ") +
+           (ech.length > 4 ? " et " + (ech.length - 4) + " autre(s)" : "");
+}
+
+// 🔎 Explication après une recherche d'offres du profil
+function expliquerResultatRecherche(c){
+    let l = [];
+    if(c.aucune){
+        l.push("Je n'ai trouvé aucune offre pour « " + (c.metier || "votre recherche") + " » : sur " + c.brut + " annonce(s) reçue(s), aucune ne contient ce métier (ni ses équivalents en anglais).");
+    } else {
+        l.push("J'ai reçu " + c.brut + " annonce(s), dont " + c.apresMetier + " correspondent à « " + (c.metier || "votre recherche") + " ».");
+        let ecart = [];
+        if(c.frais) ecart.push(c.frais + " demandaient des frais de candidature");
+        if(c.niveau) ecart.push(c.niveau + " exigeaient un diplôme supérieur au vôtre");
+        if(c.experience) ecart.push(c.experience + " demandaient plus d'expérience que votre profil ou n'étaient pas accessibles depuis votre pays");
+        if(ecart.length) l.push("J'en ai écarté : " + ecart.join(" ; ") + ".");
+        if(c.nouvelles > 0){
+            l.push("Résultat : " + c.nouvelles + " nouvelle(s) offre(s) pour vous.");
+        } else {
+            l.push("Résultat : aucune nouvelle offre" + (c.doublons > 0 ? " (" + c.doublons + " étaient déjà dans votre liste)." : " : tout ce qui restait était déjà connu."));
+        }
+    }
+    let echecs = convSourcesEnEchec();
+    if(echecs) l.push("Sources qui n'ont pas répondu : " + echecs + ".");
+    if(c.aucune){
+        l.push("💡 Essayez un métier plus général dans votre profil, ou utilisez la 🔎 Recherche indépendante (onglet Offres).");
+    } else if(c.nouvelles === 0 && c.niveau > 0){
+        l.push("💡 Si vous acceptez des offres plus exigeantes, vous pouvez changer le niveau d'études dans votre profil.");
+    }
+    journaliser("recherche d'offres", c.nouvelles > 0, l.join(" "));
+    assistantDit(l.join("\n"));
+}
+
+// 🔎 Explication après la recherche indépendante
+function riExpliquer(e, c){
+    let l = [];
+    let prec = e.brut;
+    let pertes = [];
+    [["metier", null], ["date", "expirée(s)"], ["lieu", "hors du lieu « " + (c.lieu || "") + " »"],
+     ["tele", "pas en télétravail"], ["niveau", "au-dessus du niveau d'études choisi"], ["frais", "avec des frais de candidature"]
+    ].forEach(([cle, libelle]) => {
+        if(typeof e[cle] !== "number") return;
+        if(libelle && e[cle] < prec) pertes.push((prec - e[cle]) + " " + libelle);
+        prec = e[cle];
+    });
+
+    if(c.final === 0){
+        if(e.metier === 0){
+            l.push("Je n'ai rien trouvé pour « " + c.metier + " » : sur " + e.brut + " annonce(s) lues, aucune ne contient ce métier ou ses équivalents.");
+            l.push("💡 Essayez un seul mot (ex : « comptable ») ou cochez la recherche approfondie IA.");
+        } else {
+            l.push("Rien à vous montrer : sur " + e.brut + " annonce(s), " + e.metier + " correspondent à « " + c.metier + " », mais mes filtres les ont toutes écartées" + (pertes.length ? " : " + pertes.join(", ") : "") + ".");
+            l.push("💡 Retirez un filtre (lieu, niveau d'études ou télétravail) pour voir plus de résultats.");
+        }
+    } else {
+        l.push("Recherche terminée : " + c.final + " offre(s) pour « " + c.metier + " ».");
+        if(pertes.length) l.push("Écartées : " + pertes.join(", ") + ".");
+        if(c.partiel) l.push("Aucune offre ne contenait tous vos mots, j'ai gardé celles qui en contiennent au moins un.");
+    }
+    if(c.noteIA && /échoué/.test(c.noteIA)) l.push(c.noteIA);
+    if(c.echecSources) l.push("Les sources habituelles n'ont pas répondu : je n'ai que les résultats de la recherche IA.");
+    journaliser("recherche indépendante", c.final > 0, l.join(" "));
+    assistantDit(l.join("\n"), { sansAlerte: c.final > 0 && !c.echecSources });
+}
+
+// 🤖 Explication quand la recherche approfondie IA ne garde rien
+function expliquerRechercheIAVide(data){
+    let diag = (data && data.diagnostic) || [];
+    let lues = diag.find(d => d.etape === "lecture");
+    let moteur = diag.find(d => d.etape === "moteur de recherche utilisé");
+    let rejets = diag.filter(d => String(d.etape || "").indexOf("rejet") === 0).map(d => String(d.compte || ""));
+    let groupes = {};
+    rejets.forEach(r => {
+        let k = /pertinence/.test(r) ? "pas assez liées à votre métier"
+              : /expir|ancienne|trop ancienne/.test(r) ? "trop anciennes ou déjà expirées"
+              : /frais/.test(r) ? "demandaient des frais"
+              : /pas une annonce|fiche candidat/.test(r) ? "n'étaient pas de vraies annonces (articles, listes, fiches)"
+              : /diplôme exigé/.test(r) ? "exigeaient un diplôme supérieur"
+              : /Guinée/.test(r) ? "venaient de Guinée (autre bouton)"
+              : "écartées pour d'autres raisons";
+        groupes[k] = (groupes[k] || 0) + 1;
+    });
+    let l = [];
+    if(lues && Number(lues.compte) === 0){
+        l.push("La recherche IA n'a trouvé aucune page à lire (moteur : " + ((moteur && moteur.compte) || "aucun") + "). Les crédits de recherche sont peut-être épuisés, ou le moteur est en panne.");
+    } else {
+        l.push("La recherche IA a lu " + (lues ? lues.compte : "plusieurs") + " page(s) mais n'a gardé aucune annonce.");
+        let top = Object.keys(groupes).sort((a, b) => groupes[b] - groupes[a]).slice(0, 3)
+                        .map(k => groupes[k] + " " + k).join(" ; ");
+        if(top) l.push("Raisons principales (sur les rejets que je vois) : " + top + ".");
+        l.push("💡 Réessayez avec un métier formulé autrement, ou plus tard : de nouvelles annonces sortent chaque jour.");
+    }
+    journaliser("recherche IA", false, l.join(" "));
+    assistantDit(l.join("\n"));
+}
+
+// Réponse sans serveur, construite avec le journal
+function reponseLocaleAssistant(){
+    let j = convLire(JOURNAL_CLE);
+    if(!j.length) return "Je n'ai encore rien fait depuis l'ouverture de l'application. Lancez une recherche, puis posez-moi votre question.";
+    let der = j.slice(-3).reverse().map(x => {
+        let min = Math.max(1, Math.round((Date.now() - x.t) / 60000));
+        return "• il y a " + min + " min — " + x.action + " (" + (x.ok ? "réussi" : "échec") + ") : " + x.resume;
+    });
+    return "Je n'arrive pas à joindre mon service de réponse en ce moment, mais voici ce que je sais de mes dernières actions :\n" + der.join("\n");
+}
+
+async function convEnvoyer(){
+    if(convEnCours) return;
+    let champ = document.getElementById("convSaisie");
+    let question = (champ && champ.value || "").trim().slice(0, 400);
+    if(!question) return;
+
+    // limite : 15 questions par heure
+    let recentes = convLire("convQuestions").filter(t => Date.now() - t < 3600000);
+    if(recentes.length >= 15){
+        assistantDit("Vous avez posé beaucoup de questions : je me repose un peu. Réessayez dans quelques minutes.", { sansAlerte: true });
+        return;
+    }
+    recentes.push(Date.now());
+    convEcrire("convQuestions", recentes, 50);
+
+    champ.value = "";
+    let conv = convLire(CONV_CLE);
+    conv.push({ role: "user", texte: question, t: Date.now() });
+    convEcrire(CONV_CLE, conv, CONV_MAX_MESSAGES);
+    convEnCours = true;
+    convAfficher();
+
+    let texte = "";
+    try{
+        let profil = null;
+        try{ profil = JSON.parse(localStorage.getItem("profil")); }catch(e){}
+        let resume = profil ? {
+            metier: profil.metier || "", pays: profil.pays || "", ville: profil.ville || "",
+            niveau: (typeof libelleNiveauProfil === "function") ? libelleNiveauProfil(profil) : "",
+            preference: profil.preference || ""
+        } : null;
+        let journal = convLire(JOURNAL_CLE).slice(-12).map(x => ({
+            ilYaMin: Math.max(1, Math.round((Date.now() - x.t) / 60000)),
+            action: x.action, reussi: x.ok, resume: x.resume
+        }));
+        let reponse = await fetch(URL_WORKER_API + "/api/assistant-chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ question: question, journal: journal, profil: resume, nbOffres: offres.length }),
+            signal: AbortSignal.timeout(30000)
+        });
+        if(!reponse.ok) throw new Error("HTTP " + reponse.status);
+        let data = await reponse.json();
+        texte = String(data.reponse || "").trim();
+        if(!texte) throw new Error("réponse vide");
+    }catch(e){
+        console.error("Conversation :", e);
+        texte = reponseLocaleAssistant();
+    }
+
+    convEnCours = false;
+    let conv2 = convLire(CONV_CLE);
+    conv2.push({ role: "assistant", texte: texte, t: Date.now() });
+    convEcrire(CONV_CLE, conv2, CONV_MAX_MESSAGES);
+    convAfficher();
+}
+
+// Erreurs techniques inattendues : on les garde au journal et on le dit simplement
+let convDerniereErreur = 0;
+window.addEventListener("error", (ev) => {
+    let msg = String((ev && ev.message) || "");
+    if(!msg || /^Script error/i.test(msg) || /ResizeObserver/i.test(msg)) return;
+    journaliser("erreur technique", false, msg.slice(0, 200));
+    if(Date.now() - convDerniereErreur > 120000){
+        convDerniereErreur = Date.now();
+        assistantDit("Une erreur technique est survenue dans l'application : ce que vous venez de faire n'a peut-être pas abouti. Réessayez ; si cela recommence, posez-moi la question ici.");
+    }
+});
+window.addEventListener("unhandledrejection", (ev) => {
+    let r = ev && ev.reason;
+    let msg = String((r && r.message) || r || "");
+    if(!msg) return;
+    journaliser("erreur technique", false, msg.slice(0, 200));
+});
+
+if(document.readyState === "loading"){
+    document.addEventListener("DOMContentLoaded", convInstaller);
+} else {
+    convInstaller();
+}
