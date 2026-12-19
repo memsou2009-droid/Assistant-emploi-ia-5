@@ -1682,6 +1682,7 @@ async function genererResultatsRecherche(resultatsBruts, ligneDiagnostic, profil
 
     analyserOffres();
 
+    return { nouvelles: nouvellesOffres, doublons: ignoreesDoublon };
 }
 
 // 🔁 Ancien circuit multi-appels, gardé comme secours si le Worker unifié
@@ -2758,8 +2759,15 @@ async function lancerRechercheApprofondie(zone){
             if(statut) statut.innerHTML = "😕 Aucune annonce pertinente trouvée cette fois.<br><small>" + diag + "</small>";
             expliquerRechercheIAVide(data);
         } else {
-            if(statut) statut.innerHTML = `✅ ${jobs.length} annonce(s) trouvée(s) par l'IA (${data.moteur}). Vérifiez toujours l'annonce d'origine avant de postuler.`;
-            await genererResultatsRecherche(jobs, "Recherche IA : ✅ " + jobs.length + " offre(s)<br>" + diag, profil);
+            let bilan = await genererResultatsRecherche(jobs, "Recherche IA : ✅ " + jobs.length + " offre(s)<br>" + diag, profil);
+            if(statut){
+                let nb = bilan && typeof bilan.nouvelles === "number" ? bilan.nouvelles : null;
+                statut.innerHTML = nb === 0
+                    ? `ℹ️ ${jobs.length} annonce(s) lues par l'IA (${data.moteur}), mais aucune nouvelle : elles sont déjà dans votre liste.`
+                    : nb > 0
+                        ? `✅ ${nb} nouvelle(s) annonce(s) sur ${jobs.length} trouvée(s) par l'IA (${data.moteur}). Vérifiez toujours l'annonce d'origine avant de postuler.`
+                        : `✅ ${jobs.length} annonce(s) trouvée(s) par l'IA (${data.moteur}). Vérifiez toujours l'annonce d'origine avant de postuler.`;
+            }
         }
     }catch(e){
         console.error("Recherche approfondie :", e);
