@@ -1504,7 +1504,7 @@ async function chercherTavily(requete, cle) {
   const res = await fetch("https://api.tavily.com/search", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Authorization": "Bearer " + cle },
-    body: JSON.stringify({ query: requete, search_depth: "basic", max_results: 10 }),
+    body: JSON.stringify({ query: requete, search_depth: "basic", max_results: 10, time_range: "month" }),
     signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) throw Object.assign(new Error("Tavily HTTP " + res.status), { statut: res.status });
